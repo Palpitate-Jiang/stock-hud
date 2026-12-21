@@ -68,9 +68,71 @@ export class HudBridge {
     });
   }
 
+  /** 局域网同步回写：POST JSON 到 Mac（仅 isLanSyncUrl 白名单地址），结果同样走 __hudHttpDone */
+  httpPostAsync(url: string, body: string, timeoutMs: number, reqId: number): void {
+    const id: number = Number(reqId);
+    this.doPost(String(url), String(body), Number(timeoutMs) || 6000).then((rep: HttpReply) => {
+      const raw: string = JSON.stringify(rep);
+      const lit: string = JSON.stringify(raw);
+      HudWindow.runJs('window.__hudHttpDone && window.__hudHttpDone(' + id.toString() + ',' + lit + ')');
+    });
+  }
+
   /** Promise 形式（asyncMethodList）：仅调试用，页面主链路走 httpGetAsync */
   httpGet(url: string, timeoutMs: number): Promise<string> {
     return this.doGet(String(url), Number(timeoutMs) || 6000).then((rep: HttpReply) => JSON.stringify(rep));
+  }
+
+  /** Promise 形式（asyncMethodList）：仅调试用，页面主链路走 httpPostAsync */
+  httpPost(url: string, body: string, timeoutMs: number): Promise<string> {
+    return this.doPost(String(url), String(body), Number(timeoutMs) || 6000).then((rep: HttpReply) => JSON.stringify(rep));
+  }
+
+  private doPost(url: string, body: string, timeoutMs: number): Promise<HttpReply> {
+    return new Promise<HttpReply>((resolve) => {
+      const u: string = String(url);
+      // POST 只允许局域网同步地址，避免被当成通用内网写入代理
+      if (!isLanSyncUrl(u)) {
+        hilog.warn(DOMAIN, TAG, 'http post blocked: %{public}s', u);
+        resolve(new HttpReply(false, 0, '', 'post host not allowed'));
+        return;
+      }
+      const m = u.match(/^https?:\/\/([^\/:?#]+)/);
+      const host: string = m !== null && m.length > 1 ? m[1] : '';
+      const ms: number = Math.min(15000, Math.max(2000, Number(timeoutMs) || 6000));
+      const header: Record<string, string> = {
+        'User-Agent': UA,
+        'Content-Type': 'application/json'
+      };
+      const req: http.HttpRequest = http.createHttp();
+      req.request(u, {
+        method: http.RequestMethod.POST,
+        header: header,
+        extraData: String(body),
+        connectTimeout: ms,
+        readTimeout: ms,
+        expectDataType: http.HttpDataType.STRING,
+        usingCache: false
+      }).then((res: http.HttpResponse) => {
+        const code: number = Number(res.responseCode);
+        let rb: string = '';
+        if (typeof res.result === 'string') {
+          rb = res.result;
+        } else if (res.result !== undefined && res.result !== null) {
+          rb = JSON.stringify(res.result);
+        }
+        const ok: boolean = code >= 200 && code < 300;
+        hilog.info(DOMAIN, TAG, 'http POST %{public}s -> %{public}d ok=%{public}s len=%{public}d',
+          host, code, String(ok), rb.length);
+        resolve(new HttpReply(ok, code, rb, ''));
+        req.destroy();
+      }).catch((err: Object) => {
+        const es: string = JSON.stringify(err);
+        hilog.warn(DOMAIN, TAG, 'http POST %{public}s failed: %{public}s', host, es);
+        resolve(new HttpReply(false, 0, '', 'request failed: ' + es));
+        req.destroy();
+      });
+    });
   }
 
   private doGet(url: string, timeoutMs: number): Promise<HttpReply> {

@@ -552,11 +552,23 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
 
-  // 局域网同步：手机端（鸿蒙看板）通过 GET /state 拉当前持仓数据；看板开着即在线
+  // 局域网同步：手机端（鸿蒙看板）GET /state 拉取、POST /state 回写；看板开着即在线
   createSyncServer(async () => {
     if (!win || win.isDestroyed()) return null;
     const raw = await win.webContents.executeJavaScript('localStorage.getItem("stock-hud-v1")');
     try { return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }, {
+    // 手机端推送经三方合并后的数据：交给页面更新内存 state + localStorage 并重绘
+    applyState: async (data) => {
+      if (!win || win.isDestroyed()) return;
+      const lit = JSON.stringify(data);
+      await win.webContents.executeJavaScript(
+        "(function(){var d=" + lit + ";" +
+        "if (typeof window.__hudRemoteApply === 'function') return window.__hudRemoteApply(d);" +
+        "try{var k='stock-hud-v1',cur=JSON.parse(localStorage.getItem(k)||'{}')||{};" +
+        "for(var f in d)cur[f]=d[f];localStorage.setItem(k,JSON.stringify(cur));return 1;}catch(e){return 0;}})()"
+      );
+    }
   }).catch((err) => {
     console.warn("[sync] 局域网同步服务未启动: " + ((err && err.message) || err));
   });

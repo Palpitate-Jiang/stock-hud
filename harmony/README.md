@@ -61,6 +61,7 @@ harmony/
 | 页面调用 | 走向 | 原生实现 |
 |---|---|---|
 | `hudBridge.httpGet(url, ms)` | `__hudNative.httpGetAsync(url, ms, id)`（同步 void）→ 原生 `runJavaScript('__hudHttpDone(id, "json")')` 回调 → 垫片解析 Promise | `HudBridge.ets`，`@kit.NetworkKit` http，域名白名单与桌面版一致（含 push2delay / 82.push2 备用域名）；不走 javaScriptProxy 的 Promise 返回，避开各版本 ArkWeb 差异 |
+| `hudBridge.httpPost(url, body, ms)` | `__hudNative.httpPostAsync(url, body, ms, id)` → 同上回调通道 | `HudBridge.ets`：POST 仅放行 `isLanSyncUrl()`（局域网 `18765` 同步地址），拒绝其他主机 |
 | `hudBridge.resize(0, h)` | `__hudNative.resize` | `HudWindow.applyContentSize`：仅 2in1/PC 调整窗口高度；手机忽略 |
 | `hudBridge.minimize()` / `close()` | `__hudNative.minimize` / `close` | PC：窗口最小化；`close` → `terminateSelf` 退出 |
 | `hudBridge.toggleAlwaysOnTop()` | `__hudNative.toggleAlwaysOnTop` | `setWindowTopmost` 切换置顶 |
@@ -81,29 +82,42 @@ harmony/
 | 手机端界面适配 | — | `body.in-ohos` 收紧顶栏与列表间距/字号，标题不折行、6 字股票名不省略；`body.in-phone` 隐藏右上角最小化/关闭按钮 |
 | 边缘自动隐藏 + 抽屉 | 支持 | ❌ PC 窗口移出屏会被系统回弹，不做；`drawer*` 接口留空 |
 | 全局悬浮（盖在其他应用上） | 支持 | ❌ `SYSTEM_FLOAT_WINDOW` 是受限权限（system_basic ACL，现阶段只对 PC 多人通话/桌面共享场景开放），普通应用申请不到；手机/平板只能是普通全屏或系统小窗/分屏 |
-| 数据存储 | localStorage（userData/stock-hud） | ArkWeb DOM Storage（`domStorageAccess(true)`，应用数据目录），卸载清空；日常经局域网 `GET /state` 从 Mac 同步，首次/离线用种子（见「与 Mac 桌面版同步数据」） |
+| 数据存储 | localStorage（userData/stock-hud） | ArkWeb DOM Storage（`domStorageAccess(true)`，应用数据目录），卸载清空；日常经局域网 `GET/POST /state` 与 Mac 双向同步，首次/离线用种子（见「与 Mac 桌面版同步数据」） |
 | 返回键 | — | 返回上一层（逐层关弹层），主界面再按退出 |
 
 ## 与 Mac 桌面版同步数据
 
-两种方式：日常用**局域网自动同步**（Mac 为唯一编辑端）；首次安装/没配过网络时用**种子**兜底。
+两种方式：日常用**局域网双向自动同步**（Mac 看板和手机都能改，按条目三方合并）；首次安装/没配过网络时用**种子**兜底。
 
-### 局域网自动同步（日常）
+### 局域网自动同步（双向，日常）
 
 Mac 端（`sync-server.js`，端口 `18765`）：
 - **看板应用开着即在线**：`~/Applications/持仓看板.app`（或开发态 `npx electron .`）启动时自动起 HTTP 服务，监听 `0.0.0.0:18765`，从页面 localStorage 读实时状态。启动日志会打印 `[sync] 手机端同步地址: http://<Mac IP>:18765/state`。
-- 看板没开时想同步：在仓库根目录 `node sync-server.js`（用 `read_state.py` 读桌面 localStorage，效果一样）。
+- 手机 POST 上来的数据在 Mac 端做三方合并（`mergeSyncData`）并回写：主进程 `applyState` 调页面 `window.__hudRemoteApply(data)` 更新内存 state + localStorage 并重绘，看板上立即能看到手机改的结果。
+- 看板没开时 `node sync-server.js` 可单独起服务，但**只有只读**（GET 可用；POST 返回 503「read-only」，手机端会保留本地改动并提示打开看板应用）。
 - 手机与 Mac 必须在**同一 Wi-Fi**；首次运行可能弹 macOS 防火墙「允许接受传入网络连接」→ 允许；路由器开了 AP 隔离/访客网络会连不上。
-- 接口：`GET /state` → `{ v, data }`（`data` 只含 `holdings / watchlist / cash / realized / trades`，`v` 在数据变化时递增）；`GET /ping` → `stock-hud-sync`。**只监听局域网、无鉴权，不要把 18765 映射到公网。**
+- 接口：
+  - `GET /state` → `{ v, data }`（`data` 只含 `holdings / watchlist / cash / realized / trades`，`v` 在数据变化时递增）
+  - `POST /state` body `{ base, data }` → 返回 `{ ok, v, data: merged, conflicts, applied }`（`base` = 手机上次同步一致的快照，`data` = 手机当前数据）
+  - `GET /ping` → `stock-hud-sync`
+  - **只监听局域网、无鉴权，不要把 18765 映射到公网。**
+
+合并规则（三方：base=手机上次同步快照，Mac 当前，手机当前；逐条比较）：
+- 持仓 / 自选（按 code）：只有一边改了 → 用改的那边；两边改了不同标的 → 全部保留；两边改了同一只 → **以手机这次为准**（`conflicts +1`）；一边删除另一边未动 → 删除；一边删除另一边改了 → 保留改过的那条（`conflicts +1`）。`mkt` 行情回填字段不参与判断。
+- 成交记录：两边新增的条目取并集；base 里有的条目任意一边删了（如清空）就删。
+- 现金 / 已实现：只有一边改了 → 用那边；两边都改 → 按增量叠加（`c + p - base`，`conflicts +1`）。
+- 只同步 5 个数据字段；排序 / 折叠 / 主题 / 图表模式等界面偏好两边各自保留。
 
 手机端（鸿蒙，见 `stock-hud.html` 的「局域网同步」段）：
-- 设置面板最上方新增「Mac 同步（局域网）」：
+- 设置面板最上方「Mac 同步（局域网）」：
   - 地址（`IP` 或 `IP:端口`，只填 IP 会补 `:18765`）首次由种子里的 `HUD_SEED_SYNC` 自动填好（`export-seed.py` 导出时探测本机局域网 IP）；之后可在设置里手改。
-  - 打开 App 自动拉一次，之后每 60 秒静默拉一次；设置里「立即同步」可手动拉；状态行显示 `已从 Mac 同步 HH:MM` / `已是最新` / `连不上 Mac：…`。
-  - 同步只写 5 个数据字段，手机的排序/折叠/主题/图表模式等本地偏好保留。
-  - **冲突规则：Mac 为唯一编辑端**——手机端改仓/记账会被下一次同步覆盖回 Mac 的版本（在 Mac 上改，手机端只看）。
-- 白名单：`HudBridge.ets` 的 `isLanSyncUrl()` 仅放行 `http://` + 私网 IP（`10.*` / `172.16-31.*` / `192.168.*`）/ `localhost` / `*.local` + 18765 端口；其余域名仍走原白名单。改端口要同步改这里和 `sync-server.js`。
-- 连不上时 App 用本地缓存照常工作；Mac 端服务重启/手机换网络都不影响本地数据。
+  - 打开 App 自动同步一次，之后每 60 秒静默一次，回到前台立即补一次；设置里「立即同步」可手动触发。
+  - 手机本地一保存（加仓/减仓/设置持仓/改现金/清空成交记录）防抖 1.2 秒自动 POST 回写 Mac。
+  - 状态行文案：`已从 Mac 同步 HH:MM` / `已是最新 HH:MM` / `已同步到 Mac HH:MM`（有冲突时追加 `（N 处冲突已合并）`）/ `Mac 端只读：请打开 Mac 看板应用再同步` / `连不上 Mac：…`。
+- 同步实现：`localStorage["hud-sync-base"]` 存上次与 Mac 一致的数据快照；本地数据 != 快照才 POST，否则 GET；服务器合并结果一次性返回，手机应用后同时刷新快照。
+- 白名单：`HudBridge.ets` 的 `isLanSyncUrl()` 仅放行 `http://` + 私网 IP（`10.*` / `172.16-31.*` / `192.168.*`）/ `localhost` / `*.local` + 18765 端口；**POST 只允许该白名单地址**；其余域名仍走原白名单。改端口要同步改这里和 `sync-server.js`。
+- 连不上时 App 用本地缓存照常工作，本地改动会在下次同步时补推；Mac 端服务重启/手机换网络都不影响本地数据。
+- 升级注意：旧版没有 `hud-sync-base` 快照，首次同步会按旧行为先以 Mac 数据为准建立基准，之后进入双向。
 
 ### 种子（首次安装 / 没有局域网时）
 

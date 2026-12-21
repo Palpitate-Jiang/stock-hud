@@ -50,9 +50,9 @@ struct Index {
         .javaScriptProxy({
           object: this.bridge,
           name: '__hudNative',
-          methodList: ['httpGetAsync', 'resize', 'close', 'minimize', 'toggleAlwaysOnTop', 'drawerOpen',
+          methodList: ['httpGetAsync', 'httpPostAsync', 'resize', 'close', 'minimize', 'toggleAlwaysOnTop', 'drawerOpen',
             'setOverlay', 'log', 'exitApp', 'deviceType'],
-          asyncMethodList: ['httpGet'],
+          asyncMethodList: ['httpGet', 'httpPost'],
           controller: this.controller
         })
         .javaScriptOnDocumentStart([{ script: HUD_BOOT, scriptRules: ['*'] }])

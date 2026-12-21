@@ -63,10 +63,40 @@
       })();
     });
   }
+  function httpPost(url, body, ms) {
+    ms = Math.max(1000, Number(ms) || 6000);
+    return new Promise(function (resolve) {
+      var id = ++seq;
+      var timer = setTimeout(function () {
+        if (pending[id]) { delete pending[id]; resolve({ ok: false, status: 0, body: "", err: "bridge timeout" }); }
+      }, ms + 5000);
+      pending[id] = { resolve: resolve, timer: timer };
+      var tries = 0;
+      (function call() {
+        var n = window.__hudNative;
+        if (n && typeof n.httpPostAsync === "function") {
+          try {
+            n.httpPostAsync(String(url), String(body), ms, id);
+          } catch (e) {
+            delete pending[id]; clearTimeout(timer);
+            resolve({ ok: false, status: 0, body: "", err: "bridge call failed: " + e });
+          }
+          return;
+        }
+        if (tries++ >= 50) {
+          delete pending[id]; clearTimeout(timer);
+          resolve({ ok: false, status: 0, body: "", err: "native bridge unavailable" });
+          return;
+        }
+        setTimeout(call, 100);
+      })();
+    });
+  }
   window.hudBridge = {
     __hudShim: true,
     isElectron: true,
     httpGet: httpGet,
+    httpPost: httpPost,
     resize: function (w, h) { try { nat().resize(Number(w) || 0, Number(h) || 0); } catch (e) {} },
     close: function () { try { nat().close(); } catch (e) {} },
     minimize: function () { try { nat().minimize(); } catch (e) {} },
@@ -941,7 +971,7 @@
           <input type="text" id="inpSyncUrl" placeholder="192.168.1.5 或 192.168.1.5:18765" autocomplete="off" spellcheck="false">
           <div class="sync-row">
             <button class="mini" id="btnSyncNow" type="button">立即同步</button>
-            <span class="hint">同一 Wi-Fi，Mac 看板开着即可自动同步；持仓/自选/成交以 Mac 为准，手机端编辑会被覆盖。</span>
+            <span class="hint">同一 Wi-Fi，Mac 看板开着即可自动双向同步；两处改了不同标的会自动合并，改了同一只以手机这次改动为准。</span>
           </div>
         </div>
         <div class="field" id="fieldOpacity">
@@ -1119,6 +1149,7 @@
 
   /* ============ 持久化 ============ */
   var SYNC_URL_KEY = "hud-sync-url";
+  var SYNC_BASE_KEY = "hud-sync-base";   // 上次与 Mac 同步一致时的数据快照（三方合并的 base）
   var SYNC_FIELDS = ["holdings", "watchlist", "cash", "realized", "trades"];
   // 把用户输入的「Mac 地址」规范化成完整 /state URL（补 http://、补 18765 端口）
   function normSyncUrl(v) {
@@ -1160,7 +1191,9 @@
       });
       localStorage.setItem(STORE_KEY, JSON.stringify(data));
       localStorage.setItem("hud-seed-ver", String(seed.v));
-      if (seed.sync) localStorage.setItem(SYNC_URL_KEY, normSyncUrl(seed.sync));
+      // 注意：load() 首次执行时本段常量还没赋值，这里一律用字面量 key
+      if (seed.sync) localStorage.setItem("hud-sync-url", normSyncUrl(seed.sync));
+      localStorage.setItem("hud-sync-base", JSON.stringify(pickSyncData(data)));
     } catch (e) {}
   }
   function load() {
@@ -1209,9 +1242,12 @@
   }
   function save() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+    try { schedulePush(); } catch (e) {}
   }
 
-  /* ============ 局域网同步（手机 ← Mac，Mac 为唯一编辑端） ============ */
+  /* ============ 局域网同步（手机 ⇄ Mac，双向三方合并） ============ */
+  // base = 手机上次与 Mac 达成一致的快照：本地数据 != base 视为手机有改动 → POST 推送；
+  // 否则 GET 拉取。合并只在 Mac 端做（sync-server.js mergeSyncData），一次往返即收敛。
   var syncBusy = false;
   var syncInfo = "";
   function setSyncInfo(t) {
@@ -1222,9 +1258,64 @@
   function currentSyncUrl() {
     try { return normSyncUrl(localStorage.getItem(SYNC_URL_KEY) || ""); } catch (e) { return ""; }
   }
-  // 并入 Mac 的数据：只替换 5 个数据字段，主题/排序/折叠等手机本地偏好保留
+  function getSyncBase() {
+    try {
+      var raw = localStorage.getItem(SYNC_BASE_KEY);
+      var obj = raw ? JSON.parse(raw) : null;
+      return obj && typeof obj === "object" ? pickSyncData(obj) : null;
+    } catch (e) { return null; }
+  }
+  function setSyncBase(data) {
+    try {
+      var d = JSON.parse(JSON.stringify(pickSyncData(data)));
+      enrichFromQuotes(d);
+      localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(d));
+    } catch (e) {}
+  }
+  // 用已拿到的行情给持仓/自选补 name、mkt：本地与基准两侧都补，
+  // 这类自动补全不算用户改动，各端数据一致（Mac 端缺这两个字段也不影响合并）
+  function enrichFromQuotes(data) {
+    ["holdings", "watchlist"].forEach(function (k) {
+      var arr = data[k];
+      if (!Array.isArray(arr)) return;
+      arr.forEach(function (h) {
+        var q = h && h.code ? quotes[h.code] : null;
+        if (!q) return;
+        if (!h.name && q.name) h.name = q.name;
+        if (typeof h.mkt !== "number" && typeof q.mkt === "number") h.mkt = q.mkt;
+      });
+    });
+    return data;
+  }
+  // 行情回填 name/mkt 属于本地补全，不能算「用户改动」去推给 Mac：
+  // 若 base 里该条仍是回填前的旧值，就把回填结果同步写进 base；已有未同步编辑的记录不动，保持 dirty
+  function absorbBackfill(h, pre, needName, needMkt) {
+    var base = getSyncBase();
+    if (!base) return;
+    var rec = null;
+    var lists = [base.holdings, base.watchlist];
+    for (var li = 0; li < lists.length && !rec; li++) {
+      var arr = lists[li];
+      if (!Array.isArray(arr)) continue;
+      for (var i = 0; i < arr.length; i++) {
+        if (arr[i] && arr[i].code === h.code) { rec = arr[i]; break; }
+      }
+    }
+    if (!rec) return;
+    if (needName && String(rec.name || "") !== String(pre.name || "")) return;
+    if (needMkt && rec.mkt !== pre.mkt) return;
+    if (needName) rec.name = h.name;
+    if (needMkt) rec.mkt = h.mkt;
+    try { localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(base)); } catch (e) {}
+  }
+  function syncClock() {
+    var d = new Date();
+    return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+  // 并入远端数据：只替换 5 个数据字段，主题/排序/折叠等本地偏好保留
   function applyRemote(data) {
     var incoming = pickSyncData(data);
+    enrichFromQuotes(incoming);
     if (incoming.holdings === undefined && incoming.cash === undefined) return false;
     var cur = {};
     try { cur = JSON.parse(localStorage.getItem(STORE_KEY) || "{}") || {}; } catch (e) { cur = {}; }
@@ -1233,6 +1324,15 @@
     try { localStorage.setItem(STORE_KEY, JSON.stringify(next)); } catch (e) { return false; }
     state = load();
     return true;
+  }
+  // Mac 端（主进程 applyState）→ 页面：手机推送并合并后的数据回写，刷新内存 state 与界面
+  window.__hudRemoteApply = function (data) {
+    var changed = applyRemote(data);
+    if (changed) { try { render(); } catch (e) {} }
+    return changed ? 1 : 0;
+  };
+  function syncErrText(r) {
+    return r && r.err ? String(r.err) : (r && r.status ? "HTTP " + r.status : "无响应");
   }
   function syncNow(manual) {
     var url = currentSyncUrl();
@@ -1244,27 +1344,85 @@
     }
     syncBusy = true;
     if (manual) setSyncInfo("同步中…");
-    return window.hudBridge.httpGet(url, 5000).then(function (r) {
+    var base = getSyncBase();
+    var local = pickSyncData(state);
+    var dirty = !!base && stableStr(local) !== stableStr(base);
+
+    var finish = function (changed, msg) {
       syncBusy = false;
+      setSyncInfo(msg);
+      if (changed) { try { render(); } catch (e) {} }
+      return changed;
+    };
+
+    if (dirty) {
+      // 手机有未同步改动：POST 让 Mac 合并并落库，返回合并后的最终数据
+      if (!window.hudBridge.httpPost) {
+        syncBusy = false;
+        setSyncInfo("当前版本不支持回写 Mac（请更新鸿蒙端）");
+        return Promise.resolve(false);
+      }
+      return window.hudBridge.httpPost(url, JSON.stringify({ base: base, data: local }), 6000).then(function (r) {
+        if (!r || !r.ok) {
+          syncBusy = false;
+          if (r && r.status === 503) {
+            setSyncInfo("Mac 端只读：请打开 Mac 看板应用再同步");
+          } else {
+            setSyncInfo("连不上 Mac：" + syncErrText(r).slice(0, 32));
+          }
+          return false;
+        }
+        var j;
+        try { j = JSON.parse(r.body); } catch (e) { syncBusy = false; setSyncInfo("Mac 返回格式不对"); return false; }
+        if (!j || !j.ok || !j.data) {
+          syncBusy = false;
+          setSyncInfo("Mac 拒绝写入：" + String((j && (j.message || j.error)) || "未知").slice(0, 28));
+          return false;
+        }
+        var changed = applyRemote(j.data);
+        setSyncBase(j.data);
+        var cf = Number(j.conflicts) || 0;
+        return finish(changed, "已同步到 Mac " + syncClock() + (cf ? "（" + cf + " 处冲突已合并）" : ""));
+      }).catch(function (e) {
+        syncBusy = false;
+        setSyncInfo("同步失败：" + String(e).slice(0, 24));
+        return false;
+      });
+    }
+
+    // 手机无改动（或首次无基准）：拉取 Mac 当前数据
+    return window.hudBridge.httpGet(url, 5000).then(function (r) {
       if (!r || !r.ok) {
-        var why = r && r.err ? String(r.err) : (r && r.status ? "HTTP " + r.status : "无响应");
-        setSyncInfo("连不上 Mac：" + why.slice(0, 32));
+        syncBusy = false;
+        setSyncInfo("连不上 Mac：" + syncErrText(r).slice(0, 32));
         return false;
       }
       var j;
-      try { j = JSON.parse(r.body); } catch (e) { setSyncInfo("Mac 返回格式不对"); return false; }
-      if (!j || !j.data) { setSyncInfo("Mac 没返回数据"); return false; }
+      try { j = JSON.parse(r.body); } catch (e) { syncBusy = false; setSyncInfo("Mac 返回格式不对"); return false; }
+      if (!j || !j.data) { syncBusy = false; setSyncInfo("Mac 没返回数据"); return false; }
       var changed = applyRemote(j.data);
-      var d = new Date();
-      setSyncInfo((changed ? "已从 Mac 同步 " : "已是最新 ") +
-        ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2));
-      if (changed) render();
-      return changed;
+      setSyncBase(j.data);
+      return finish(changed, (changed ? "已从 Mac 同步 " : "已是最新 ") + syncClock());
     }).catch(function (e) {
       syncBusy = false;
       setSyncInfo("同步失败：" + String(e).slice(0, 24));
       return false;
     });
+  }
+  // 本地一保存就尽快回写 Mac（防抖 1.2s；纯偏好改动会因数据 == base 跳过 POST，交给常规轮询）
+  var pushTimer = null;
+  function schedulePush() {
+    if (!isOhos) return;
+    if (!currentSyncUrl()) return;
+    if (pushTimer) clearTimeout(pushTimer);
+    pushTimer = setTimeout(function () {
+      pushTimer = null;
+      if (document.hidden) return;
+      var base = getSyncBase();
+      if (!base) return;                 // 无基准（升级后首次）：等常规轮询拉取建立基准
+      if (stableStr(pickSyncData(state)) === stableStr(base)) return;
+      syncNow(false);
+    }, 1200);
   }
   function saveSyncUrlFromInput() {
     try {
@@ -1638,8 +1796,13 @@
       state.holdings.concat(state.watchlist).forEach(function (h) {
         var q = res[h.code];
         if (!q) return;
-        if (!h.name && q.name) h.name = q.name;
-        if (typeof h.mkt !== "number" && typeof q.mkt === "number") h.mkt = q.mkt;
+        var needName = !h.name && q.name;
+        var needMkt = typeof h.mkt !== "number" && typeof q.mkt === "number";
+        if (!needName && !needMkt) return;
+        var pre = { name: h.name, mkt: h.mkt };
+        if (needName) h.name = q.name;
+        if (needMkt) h.mkt = q.mkt;
+        absorbBackfill(h, pre, needName, needMkt);
       });
       lastUpdate = new Date();
       render();
@@ -3324,7 +3487,13 @@
 
   $("stSave").addEventListener("click", function () {
     saveSyncUrlFromInput();
-    state.holdings = collectEditor();
+    // 编辑框只有 code/name/qty/cost：保留原记录上的 mkt 等附加字段，避免保存后整表丢字段被误判成改动
+    var oldByCode = {};
+    (state.holdings || []).forEach(function (h) { if (h && h.code) oldByCode[h.code] = h; });
+    state.holdings = collectEditor().map(function (h) {
+      var old = oldByCode[h.code];
+      return old ? Object.assign({}, old, h) : h;
+    });
     // 同一标的不能既在持仓又在自选
     var held = {};
     state.holdings.forEach(function (h) { held[h.code] = 1; });
@@ -3759,11 +3928,14 @@
   renderIdx();
   render();
   refresh().then(schedule);
-  // 局域网同步：启动拉一次，之后每分钟静默拉一次（仅手机端配置了地址时）
+  // 局域网同步：启动同步一次，之后每分钟静默一次；回到前台立即补一次（仅手机端配置了地址时）
   syncNow(false);
   setInterval(function () {
     if (!document.hidden && !syncBusy) syncNow(false);
   }, 60000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && !syncBusy) syncNow(false);
+  });
 })();
 </script>
 </body>
