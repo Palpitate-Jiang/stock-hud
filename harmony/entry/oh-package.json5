@@ -1,0 +1,10 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "持仓看板鸿蒙入口模块",
+  "main": "",
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+  }
+}

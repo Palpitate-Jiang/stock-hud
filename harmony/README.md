@@ -1,0 +1,97 @@
+# 持仓看板 · 鸿蒙版（HarmonyOS 7.0 / API 26）
+
+和桌面版**同一份 `stock-hud.html`** 的鸿蒙壳：ArkTS（Stage 模型）+ ArkWeb 加载 `rawfile/stock-hud.html`，原生只负责窗口与网络代理，前端一行没改。功能与桌面版一致：持仓/自选、分时/日K、三大指数、成交记录、排序、折叠、拖拽。
+
+> ⚠️ 本工程在没有鸿蒙工具链的机器上按 API 26 文档手写，**尚未经过 DevEco 编译验证**。首次在 DevEco 打开如有报错，按提示修即可（常见点见文末「首次构建可能遇到」）。
+
+## 环境
+
+| 项 | 要求 |
+|---|---|
+| 开发工具 | DevEco Studio 26.0.0 及以上（已预置 HarmonyOS SDK） |
+| SDK | compileSdkVersion / targetSdkVersion = `26.0.0`（HarmonyOS 7.0），compatibleSdkVersion = `6.0.0(20)` |
+| 设备 | HarmonyOS 7.0 手机 / 平板 / 2in1（PC）；6.0 设备也能装 |
+
+## 跑起来
+
+1. DevEco Studio → **Open** → 选本目录 `harmony/`
+2. 等工程同步完（hvigor 会自动装依赖；目录里没有第三方库，只需 SDK 自带）
+3. **签名**：`File → Project Structure → Signing Configs` → 勾选 `Automatically generate signature`（需登录华为账号）；工程里的 `build-profile.json5` 故意留空 `signingConfigs`，不要提交本机签名
+4. 选择真机或模拟器 → 点 **Run**；调试时在 `entry/src/main/resources/rawfile/` 的页面可用 `chrome://inspect` 方式（DevTools）看 console
+
+改前端后同步到鸿蒙工程（根目录那份才是唯一源）：
+
+```bash
+cd harmony && ./sync-web.sh
+```
+
+## 目录结构
+
+```
+harmony/
+├── AppScope/
+│   ├── app.json5                     bundleName/版本/应用图标与名称
+│   └── resources/base/…              app_icon.png、app_name
+├── build-profile.json5               产品配置：SDK 26.0.0（compatible 6.0.0(20)）
+├── hvigorfile.ts / hvigor/hvigor-config.json5
+├── entry/
+│   ├── build-profile.json5
+│   ├── oh-package.json5 / hvigorfile.ts
+│   └── src/main/
+│       ├── module.json5              设备类型 phone/tablet/2in1、权限 INTERNET + WINDOW_TOPMOST
+│       ├── ets/
+│       │   ├── entryability/EntryAbility.ets   入口：加载 Index、attach 窗口、返回键
+│       │   ├── pages/Index.ets                 Web 组件 + javaScriptProxy + 注入垫片
+│       │   └── common/
+│       │       ├── HudBridge.ets      __hudNative：HTTP 代理、resize、minimize、close、置顶
+│       │       ├── HudWindow.ets      PC 自由窗口：无边框、靠右上角、内容高度驱动 resize、置顶
+│       │       └── HudShim.ets         注入到页面的 window.hudBridge 垫片
+│       └── resources/
+│           ├── rawfile/stock-hud.html            ← 由根目录同步
+│           └── base/…                           string/color/profile/icon
+└── sync-web.sh                        根目录 stock-hud.html → rawfile
+```
+
+## 桥接协议（和桌面版 preload 对齐）
+
+`HudShim.ets` 在 document start 阶段定义 `window.hudBridge`（`isElectron: true`），页面代码无需修改：
+
+| 页面调用 | 走向 | 原生实现 |
+|---|---|---|
+| `hudBridge.httpGet(url, ms)` | `__hudNative.httpGet` → Promise\<JSON 字符串\> → 垫片 `JSON.parse` 成 `{ok,status,body,err}` | `HudBridge.ets`，`@kit.NetworkKit` http，域名白名单与桌面版一致 |
+| `hudBridge.resize(0, h)` | `__hudNative.resize` | `HudWindow.applyContentSize`：仅 2in1/PC 调整窗口高度；手机忽略 |
+| `hudBridge.minimize()` / `close()` | `__hudNative.minimize` / `close` | PC：窗口最小化；`close` → `terminateSelf` 退出 |
+| `hudBridge.toggleAlwaysOnTop()` | `__hudNative.toggleAlwaysOnTop` | `setWindowTopmost` 切换置顶 |
+| `hudBridge.onDrawer(cb)` 等回调 | 垫片本地保存；原生 `runJavaScript('__hudEmit(kind, payload)')` 触发 | 鸿蒙不做抽屉，`onDrawer/onEdgeHint/onToggleCompact` 不会被触发 |
+| 返回键 | `EntryAbility.onBackPress`：有弹层（detail/trade/settings/ledger）→ 置 `hudBackTick` → Index 执行 `__hudEsc()` 模拟 Esc；无弹层 → 系统默认 | 垫片用 `setOverlay` 把弹层状态同步给 `AppStorage` |
+
+## 平台能力对照
+
+| 能力 | macOS 桌面版 | 鸿蒙版 |
+|---|---|---|
+| 页面/全部业务逻辑 | stock-hud.html | 同一份 stock-hud.html |
+| 行情/分时/日K 抓取 | 主进程 net.request | 原生 http 模块（`__hudNative.httpGet`） |
+| 悬浮置顶 | 无边框窗口 + 始终置顶 | **2in1/PC**：自由窗口 + `setWindowDecorVisible(false)` + `setWindowTopmost(true)`（`ohos.permission.WINDOW_TOPMOST`，normal 权限可直接声明） |
+| 窗口高度随内容 | `resize` IPC | 页面 `resize(0,h)` → `window.resize`；手机全屏忽略 |
+| 透明/迷你模式/主题 | 支持 | 前端功能都在；窗口本身背景固定 `#12141a` |
+| 边缘自动隐藏 + 抽屉 | 支持 | ❌ PC 窗口移出屏会被系统回弹，不做；`drawer*` 接口留空 |
+| 全局悬浮（盖在其他应用上） | 支持 | ❌ `SYSTEM_FLOAT_WINDOW` 是受限权限（system_basic ACL，现阶段只对 PC 多人通话/桌面共享场景开放），普通应用申请不到；手机/平板只能是普通全屏或系统小窗/分屏 |
+| 数据存储 | localStorage（userData/stock-hud） | ArkWeb DOM Storage（`domStorageAccess(true)`，应用数据目录），与桌面版不互通，卸载清空 |
+| 返回键 | — | 关弹层 → 退出，已适配 |
+
+## 首次构建可能遇到
+
+| 现象 | 处理 |
+|---|---|
+| `modelVersion` 不匹配 / hvigor 提示升级工程 | 按 DevEco 提示让 IDE 自动迁移（`oh-package.json5` 的 `modelVersion` 与 `hvigor/hvigor-config.json5` 版本号改成你本机 DevEco 模板生成的值即可） |
+| 签名相关报错 | 配 `Automatically generate signature`；`build-profile.json5` 里 `signingConfigs` 保持空数组，不要手写证书 |
+| 提示 `ohos.permission.WINDOW_TOPMOST` 权限不合法 | 该权限是 normal（API 13+），低版本 SDK 或特殊签名 profile 下删掉 `module.json5` 里这条即可，只影响 PC 置顶 |
+| 运行时置顶无效 / 日志 `setWindowTopmost failed` | 接口仅在 2in1 生效，手机忽略属正常；检查权限声明是否保留 |
+| 行情一直空 | 先看 `httpGet failed` 日志：模拟器网络需通外网；域名白名单在 `HudBridge.ets` 的 `HTTP_ALLOW`，与桌面版保持一致 |
+| 图标报规范错误（上架时） | 当前用普通 png（`$media:icon` / `$media:app_icon` / `$media:startIcon`）；上架前按规范换成分层图标 `layered_image`（背景 + 前景） |
+
+## 上架前注意
+
+- **不要提交本机签名文件**：`harmony/.gitignore` 已排除 `build/`、`.hvigor/`、`oh_modules/`、`*.hap`，签名信息在 `build-profile.json5` 的 `signingConfigs`，保持空
+- 行情数据来自东财/新浪/腾讯公开接口，仅个人学习自用；上架应用市场需自行评估数据源合规与隐私声明
+- 应用名「持仓看板」、包名 `com.jiang.stockhud`（与桌面版同包名，互不影响）

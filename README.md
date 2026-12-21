@@ -1,6 +1,6 @@
 # 持仓看板悬浮窗
 
-A 股持仓 / 自选实时看板。三种运行方式（独立 .app / Electron 开发态 / 浏览器网页版），同一份 `stock-hud.html`。
+A 股持仓 / 自选实时看板。四种运行方式（独立 .app / Electron 开发态 / 浏览器网页版 / 鸿蒙版），同一份 `stock-hud.html`。
 
 > ⚠️ 在 WorkBuddy 聊天面板里预览到的是**网页版**，不是系统悬浮窗：它读不到本地持仓，也抓不到行情接口。要真正的全局悬浮 + 实时数据，只能走 Electron（方式零或方式一）。
 
@@ -17,6 +17,15 @@ open ~/Applications/持仓看板.app
 - 应用为 **ad-hoc 签名**，未做 Apple 公证。首次打开若提示「无法打开，因为无法验证开发者」：**右键 → 打开**，或执行上面的 `xattr` 命令清除隔离标记
 - 纯菜单栏工具，不占 Dock；首次启动吸附屏幕右侧并自动隐藏，鼠标贴近右边窗口所在区间呼出
 - 数据存在 `~/Library/Application Support/stock-hud`，首次启动带一份 4 只票的**演示持仓**
+
+## 鸿蒙版（HarmonyOS 7.0 / API 26）
+
+同一份 `stock-hud.html` 的 ArkWeb 套壳，工程在 [`harmony/`](harmony/README.md)，用 DevEco Studio 26.0.0 打开即可。
+
+- 手机 / 平板：全屏 App，布局与桌面版一致
+- 2in1 / PC：自由窗口 + 无边框 + 置顶（`ohos.permission.WINDOW_TOPMOST`）
+- 系统不允许普通应用全局悬浮（`SYSTEM_FLOAT_WINDOW` 受限权限），手机端没有置顶悬浮窗与边缘抽屉
+- 结构、构建步骤、桥接协议与差异见 [harmony/README.md](harmony/README.md)
 
 ## 快速开始（从源码）
 

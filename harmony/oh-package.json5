@@ -1,0 +1,8 @@
+{
+  "modelVersion": "26.0.0",
+  "description": "持仓看板（鸿蒙版）：ArkWeb 套壳，复用同一份 stock-hud.html",
+  "dependencies": {
+  },
+  "devDependencies": {
+  }
+}
