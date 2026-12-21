@@ -9,8 +9,13 @@
    不依赖 document-start 注入脚本，保证主脚本执行前 window.hudBridge 已就绪。 */
 (function () {
   if (window.hudBridge && window.hudBridge.isElectron) return;
-  var nat = window.__hudNative;
-  if (!nat) return;
+  var arkweb = /ArkWeb|OpenHarmony/i.test(navigator.userAgent || "");
+  if (!window.__hudNative && !arkweb) return;
+  function nat() { return window.__hudNative || {}; }
+  window.__hudPlatform = window.__hudPlatform || "ohos";
+  try {
+    if (typeof nat().deviceType === "function") window.__hudDevice = String(nat().deviceType());
+  } catch (e) {}
   var pending = {}, seq = 0;
   var listeners = { drawer: [], compact: [], hint: [] };
   function fire(kind, payload) {
@@ -36,23 +41,38 @@
         if (pending[id]) { delete pending[id]; resolve({ ok: false, status: 0, body: "", err: "bridge timeout" }); }
       }, ms + 5000);
       pending[id] = { resolve: resolve, timer: timer };
-      try {
-        nat.httpGetAsync(String(url), ms, id);
-      } catch (e) {
-        delete pending[id]; clearTimeout(timer);
-        resolve({ ok: false, status: 0, body: "", err: "bridge call failed: " + e });
-      }
+      // 原生代理方法可能比页面首次取数晚就绪：轮询到 httpGetAsync 可用再发（最多 5s）
+      var tries = 0;
+      (function call() {
+        var n = window.__hudNative;
+        if (n && typeof n.httpGetAsync === "function") {
+          try {
+            n.httpGetAsync(String(url), ms, id);
+          } catch (e) {
+            delete pending[id]; clearTimeout(timer);
+            resolve({ ok: false, status: 0, body: "", err: "bridge call failed: " + e });
+          }
+          return;
+        }
+        if (tries++ >= 50) {
+          delete pending[id]; clearTimeout(timer);
+          resolve({ ok: false, status: 0, body: "", err: "native bridge unavailable" });
+          return;
+        }
+        setTimeout(call, 100);
+      })();
     });
   }
   window.hudBridge = {
     __hudShim: true,
     isElectron: true,
     httpGet: httpGet,
-    resize: function (w, h) { try { nat.resize(Number(w) || 0, Number(h) || 0); } catch (e) {} },
-    close: function () { try { nat.close(); } catch (e) {} },
-    minimize: function () { try { nat.minimize(); } catch (e) {} },
-    toggleAlwaysOnTop: function () { try { return !!nat.toggleAlwaysOnTop(); } catch (e) { return false; } },
-    drawerOpen: function () { try { nat.drawerOpen(); } catch (e) {} },
+    resize: function (w, h) { try { nat().resize(Number(w) || 0, Number(h) || 0); } catch (e) {} },
+    close: function () { try { nat().close(); } catch (e) {} },
+    minimize: function () { try { nat().minimize(); } catch (e) {} },
+    toggleAlwaysOnTop: function () { try { return !!nat().toggleAlwaysOnTop(); } catch (e) { return false; } },
+    drawerOpen: function () { try { nat().drawerOpen(); } catch (e) {} },
+    exitApp: function () { try { nat().exitApp(); } catch (e) {} },
     onToggleCompact: function (cb) { reg("compact", cb); },
     onEdgeHint: function (cb) { reg("hint", cb); },
     onDrawer: function (cb) { reg("drawer", cb); }
@@ -72,20 +92,20 @@
         var el = document.getElementById(ids[i]);
         if (el && !el.hidden) { open = true; break; }
       }
-      if (nat.setOverlay) nat.setOverlay(open);
+      if (nat().setOverlay) nat().setOverlay(open);
     } catch (e) {}
   }
   document.addEventListener("click", function () { setTimeout(syncOverlay, 80); }, true);
   document.addEventListener("keydown", function (e) { if (e && e.key === "Escape") setTimeout(syncOverlay, 80); }, true);
   window.addEventListener("error", function (ev) {
-    try { if (nat.log) nat.log("js error: " + (ev && ev.message) + " @" + (ev && ev.filename) + ":" + (ev && ev.lineno)); } catch (e) {}
+    try { if (nat().log) nat().log("js error: " + (ev && ev.message) + " @" + (ev && ev.filename) + ":" + (ev && ev.lineno)); } catch (e) {}
   });
   try {
     var st = document.createElement("style");
     st.textContent = "body.in-electron .hud{border-radius:0 !important;border-left:0 !important;border-right:0 !important;max-width:none !important;} .dh{touch-action:none;overflow:hidden;} .list{overscroll-behavior:contain;}";
     document.head.appendChild(st);
   } catch (e) {}
-  try { if (nat.log) nat.log("hudBridge: in-page native bridge ready"); } catch (e) {}
+  try { if (nat().log) nat().log("hudBridge: in-page native bridge ready"); } catch (e) {}
 })();
 </script>
 <style>
@@ -827,6 +847,26 @@
   }
   .chip .x:hover { color: var(--up); }
   .chips .empty { font-size: 10px; color: var(--dimmer); }
+
+  /* ============ 鸿蒙端（ArkWeb 壳）适配 ============ */
+  /* 顶栏：标题不允许被压缩换行，窄屏收紧间距 */
+  body.in-ohos .bar { gap: 6px; padding: 8px 8px 8px 10px; }
+  body.in-ohos .brand { flex: none; white-space: nowrap; font-size: 13px; }
+  body.in-ohos .brand #brandTxt { white-space: nowrap; }
+  body.in-ohos .bar .clock { flex: none; font-size: 10.5px; letter-spacing: 0; }
+  body.in-ohos .bar-menu { flex: none; }
+  /* 手机：无窗口可最小化/关闭，去掉两个按钮；透明度在 ArkWeb 全屏壳里无效果，隐藏两档设置 */
+  body.in-phone #btnMin, body.in-phone #btnHide, body.in-phone #fieldOpacity { display: none; }
+  /* 列表行：手机屏宽（360vp 起）收窄固定列，把横向空间让给股票名称 */
+  body.in-ohos .row { padding: 8px 10px; }
+  body.in-ohos .r1 { gap: 5px; }
+  body.in-ohos .r1 .nm { font-size: 12.5px; }
+  body.in-ohos .r1 .cd { flex: none; font-size: 9.5px; }
+  body.in-ohos .r1 .mk { font-size: 7.5px; padding: 2px 3px; }
+  body.in-ohos .r1 .spk { width: 40px; height: 14px; }
+  body.in-ohos .r1 .px { width: 58px; font-size: 14px; }
+  body.in-ohos .r1 .pc { width: 46px; font-size: 11px; }
+  body.in-ohos .r2.hold .v1, body.in-ohos .r2.hold .v2 { margin-left: 8px; }
 </style>
 </head>
 <body>
@@ -891,7 +931,7 @@
         <button id="stClose">×</button>
       </div>
       <div class="st-body">
-        <div class="field">
+        <div class="field" id="fieldOpacity">
           <label>平时透明度 <b id="opVal">4%</b></label>
           <input type="range" id="opRange" min="0" max="60" step="1" value="4">
           <div class="range-hint"><span>0% 完全不透明</span><span>60% 最透</span></div>
@@ -1049,7 +1089,18 @@
   var settingsOpen = false;
 
   var isElectron = !!(window.hudBridge && window.hudBridge.isElectron);
-  if (isElectron) document.body.classList.add("in-electron");
+  var isOhos = isElectron && window.__hudPlatform === "ohos";
+  if (isOhos && window.__hudNative && typeof window.__hudNative.deviceType === "function") {
+    try { window.__hudDevice = String(window.__hudNative.deviceType()); } catch (e) {}
+  }
+  var isPhoneApp = isOhos && window.__hudDevice !== "2in1" && window.__hudDevice !== "tablet";
+  if (isElectron) {
+    document.body.classList.add("in-electron");
+    if (isOhos) {
+      document.body.classList.add("in-ohos");
+      if (isPhoneApp) document.body.classList.add("in-phone");
+    }
+  }
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -2757,6 +2808,12 @@
     t = clampT(t);
     state.transparency = t;
     var hud = $("hud");
+    // 鸿蒙手机（ArkWeb 全屏壳）没有透明窗口，透明度不生效：直接保持不透明
+    if (isPhoneApp) {
+      hud.style.setProperty("--a-idle", "1");
+      hud.style.setProperty("--sh-idle", "none");
+      return;
+    }
     hud.style.setProperty("--a-idle", String((100 - t) / 100));
     hud.style.setProperty("--sh-idle", t >= 22 ? SHADOW_ON : "none");
     $("opVal").textContent = t + "%";
@@ -2767,6 +2824,11 @@
     t = clampT(t);
     state.hoverTransparency = t;
     var hud = $("hud");
+    if (isPhoneApp) {
+      hud.style.setProperty("--a-hover", "1");
+      hud.style.setProperty("--sh-hover", "none");
+      return;
+    }
     hud.style.setProperty("--a-hover", String((100 - t) / 100));
     hud.style.setProperty("--sh-hover", t >= 22 ? SHADOW_ON : "none");
     $("opHoverVal").textContent = t + "%";
@@ -3517,12 +3579,27 @@
     syncWindowSize();
   });
 
+  // 返回上一层：按弹层叠放顺序（交易面板 → 成交记录 → 个股详情 → 设置）从上往下关
+  function closeTopOverlay() {
+    if (!$("trade").hidden) { closeTrade(); return true; }
+    if (!$("ledger").hidden) { closeLedger(); return true; }
+    if (!$("detail").hidden) { closeDetail(); return true; }
+    if (settingsOpen) { closeSettings(); return true; }
+    return false;
+  }
+
+  // 鸿蒙返回键：优先返回上一层，已在主界面才退出应用（由原生 onBackPress 调用）
+  window.__hudBack = function () {
+    if (closeTopOverlay()) return true;
+    try {
+      if (window.hudBridge && window.hudBridge.exitApp) window.hudBridge.exitApp();
+    } catch (e) {}
+    return false;
+  };
+
   window.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
-      if (!$("trade").hidden) { closeTrade(); return; }
-      if (!$("ledger").hidden) { closeLedger(); return; }
-      if (!$("detail").hidden) { closeDetail(); return; }
-      if (settingsOpen) closeSettings();
+      if (closeTopOverlay()) return;
     }
     if (e.key === "Enter" && !$("trade").hidden) {
       e.preventDefault();

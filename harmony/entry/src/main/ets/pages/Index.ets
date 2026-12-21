@@ -1,10 +1,11 @@
 /**
  * 鸿蒙入口页：整屏 ArkWeb 加载 rawfile 里的 stock-hud.html（与桌面版同一份单文件页面）。
  * 页面侧依赖的 window.hudBridge 由页面头部自举（检测到 __hudNative 即建桥），
- * HUD_SHIM 作为 document-start 备份注入；原生能力（HTTP 代理、窗口控制）由 javaScriptProxy 注入的 __hudNative 提供。
+ * HUD_SHIM 作为 document-start 备份注入；原生能力（HTTP 代理、窗口控制、返回键）由 javaScriptProxy 注入的 __hudNative 提供。
  */
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { HudBridge } from '../common/HudBridge';
 import { HudWindow } from '../common/HudWindow';
 import { HUD_SHIM } from '../common/HudShim';
@@ -12,8 +13,12 @@ import { HUD_SHIM } from '../common/HudShim';
 const DOMAIN = 0x0;
 const TAG = 'StockHud';
 const BG = '#12141a';
+// 设备类型由原生在 document-start 直接写入，页面主脚本初始化时就能读到（不依赖代理注入时机）
+const HUD_BOOT: string = 'window.__hudPlatform="ohos";window.__hudDevice=' +
+  JSON.stringify(String(deviceInfo.deviceType)) + ';\n' + HUD_SHIM;
 const DIAG_JS = '(function(){try{return JSON.stringify({es:!!(window.hudBridge&&window.hudBridge.isElectron),' +
   'shim:!!(window.hudBridge&&window.hudBridge.__hudShim),nat:!!window.__hudNative,' +
+  'dev:String(window.__hudDevice||""),back:typeof window.__hudBack==="function",' +
   'rows:document.querySelectorAll(".row").length});}catch(e){return "diag err: "+e;}})()';
 
 @Entry
@@ -21,22 +26,9 @@ const DIAG_JS = '(function(){try{return JSON.stringify({es:!!(window.hudBridge&&
 struct Index {
   private controller: webview.WebviewController = new webview.WebviewController();
   private bridge: HudBridge = new HudBridge();
-  @StorageProp('hudBackTick') @Watch('onBackTick') backTick: number = 0;
 
   aboutToAppear(): void {
     HudWindow.bindController(this.controller);
-    // 预置 key，保证 EntryAbility 首次 setOrCreate(hudBackTick) 能触发 @Watch
-    AppStorage.setOrCreate('hudBackTick', 0);
-    AppStorage.setOrCreate('hudOverlayOpen', false);
-  }
-
-  // 返回键按下且页面有弹层：EntryAbility 更新 hudBackTick，这里通知页面模拟 Esc
-  onBackTick(propName: string): void {
-    try {
-      this.controller.runJavaScript('window.__hudEsc && window.__hudEsc()');
-    } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'back failed: %{public}s', JSON.stringify(err));
-    }
   }
 
   build() {
@@ -54,11 +46,11 @@ struct Index {
           object: this.bridge,
           name: '__hudNative',
           methodList: ['httpGetAsync', 'resize', 'close', 'minimize', 'toggleAlwaysOnTop', 'drawerOpen',
-            'setOverlay', 'log'],
+            'setOverlay', 'log', 'exitApp', 'deviceType'],
           asyncMethodList: ['httpGet'],
           controller: this.controller
         })
-        .javaScriptOnDocumentStart([{ script: HUD_SHIM, scriptRules: ['*'] }])
+        .javaScriptOnDocumentStart([{ script: HUD_BOOT, scriptRules: ['*'] }])
         .onPageEnd(() => {
           // 输出桥接诊断：DevEco Log 过滤 StockHud 即可看到
           try {

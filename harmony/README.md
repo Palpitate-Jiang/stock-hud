@@ -62,8 +62,10 @@ harmony/
 | `hudBridge.resize(0, h)` | `__hudNative.resize` | `HudWindow.applyContentSize`：仅 2in1/PC 调整窗口高度；手机忽略 |
 | `hudBridge.minimize()` / `close()` | `__hudNative.minimize` / `close` | PC：窗口最小化；`close` → `terminateSelf` 退出 |
 | `hudBridge.toggleAlwaysOnTop()` | `__hudNative.toggleAlwaysOnTop` | `setWindowTopmost` 切换置顶 |
+| `hudBridge.exitApp()` | `__hudNative.exitApp` | `terminateSelf` 退出（返回键在主界面时由页面调用） |
+| `__hudNative.deviceType()` | 同步返回 `phone` / `tablet` / `2in1` | 页面写入 `window.__hudDevice`，据此启用手机专属布局 |
 | `hudBridge.onDrawer(cb)` 等回调 | 垫片本地保存；原生 `runJavaScript('__hudEmit(kind, payload)')` 触发 | 鸿蒙不做抽屉，`onDrawer/onEdgeHint/onToggleCompact` 不会被触发 |
-| 返回键 | `EntryAbility.onBackPress`：有弹层（detail/trade/settings/ledger）→ 置 `hudBackTick` → Index 执行 `__hudEsc()` 模拟 Esc；无弹层 → 系统默认 | 垫片用 `setOverlay` 把弹层状态同步给 `AppStorage` |
+| 返回键 | `EntryAbility.onBackPress` → `HudWindow.requestBack()` → 页面 `window.__hudBack()`：按 交易 → 成交记录 → 详情 → 设置 的顺序关最上层（返回上一层）；主界面再按才调 `exitApp` 退出 | 不再依赖 AppStorage 同步状态，页面没加载完时直接退出 |
 
 ## 平台能力对照
 
@@ -73,11 +75,12 @@ harmony/
 | 行情/分时/日K 抓取 | 主进程 net.request | 原生 http 模块（`__hudNative.httpGet`） |
 | 悬浮置顶 | 无边框窗口 + 始终置顶 | **2in1/PC**：自由窗口 + `setWindowDecorVisible(false)` + `setWindowTopmost(true)`（`ohos.permission.WINDOW_TOPMOST`，normal 权限可直接声明） |
 | 窗口高度随内容 | `resize` IPC | 页面 `resize(0,h)` → `window.resize`；手机全屏忽略 |
-| 透明/迷你模式/主题 | 支持 | 前端功能都在；窗口本身背景固定 `#12141a` |
+| 透明/迷你模式/主题 | 支持 | 主题、迷你模式可用；**手机端隐藏两档透明度设置并固定不透明**（ArkWeb 全屏壳没有透明窗口）；窗口背景固定 `#12141a` |
+| 手机端界面适配 | — | `body.in-ohos` 收紧顶栏与列表间距/字号，标题不折行、6 字股票名不省略；`body.in-phone` 隐藏右上角最小化/关闭按钮 |
 | 边缘自动隐藏 + 抽屉 | 支持 | ❌ PC 窗口移出屏会被系统回弹，不做；`drawer*` 接口留空 |
 | 全局悬浮（盖在其他应用上） | 支持 | ❌ `SYSTEM_FLOAT_WINDOW` 是受限权限（system_basic ACL，现阶段只对 PC 多人通话/桌面共享场景开放），普通应用申请不到；手机/平板只能是普通全屏或系统小窗/分屏 |
 | 数据存储 | localStorage（userData/stock-hud） | ArkWeb DOM Storage（`domStorageAccess(true)`，应用数据目录），与桌面版不互通，卸载清空 |
-| 返回键 | — | 关弹层 → 退出，已适配 |
+| 返回键 | — | 返回上一层（逐层关弹层），主界面再按退出 |
 
 ## 首次构建可能遇到
 
@@ -92,6 +95,6 @@ harmony/
 
 ## 上架前注意
 
-- **不要提交本机签名文件**：`harmony/.gitignore` 已排除 `build/`、`.hvigor/`、`oh_modules/`、`*.hap`，签名信息在 `build-profile.json5` 的 `signingConfigs`，保持空
+- **不要提交本机签名文件**：`harmony/.gitignore` 已排除 `build/`、`.hvigor/`、`oh_modules/`、`.sign/`、`.cache/`、`*.hap`，`build-profile.json5` 的 `signingConfigs` 保持空
 - 行情数据来自东财/新浪/腾讯公开接口，仅个人学习自用；上架应用市场需自行评估数据源合规与隐私声明
 - 应用名「持仓看板」、包名 `com.jiang.stockhud`（与桌面版同包名，互不影响）

@@ -22,19 +22,15 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
-    hilog.info(DOMAIN, TAG, 'EntryAbility onDestroy');
+    hilog.info(DOMAIN, TAG, 'onDestroy');
   }
 
   /**
-   * 返回键：页面有弹层（详情/交易/设置/成交记录）时交给页面模拟 Esc 关闭，
-   * 没有弹层时返回 false，走系统默认（退出/回桌面）。
-   * hudOverlayOpen 由 HudShim 的 syncOverlay 经 __hudNative.setOverlay 同步过来。
+   * 返回键 = 返回上一层：统一交给页面 window.__hudBack 处理。
+   * 页面按弹层叠放顺序关最上层（交易 → 成交记录 → 详情 → 设置）；
+   * 已在主界面时页面调 __hudNative.exitApp() 退出应用（等价系统返回退出）。
    */
   onBackPress(): boolean {
-    if (AppStorage.get<boolean>('hudOverlayOpen')) {
-      AppStorage.setOrCreate('hudBackTick', Date.now());
-      return true;
-    }
-    return false;
+    return HudWindow.requestBack();
   }
 }

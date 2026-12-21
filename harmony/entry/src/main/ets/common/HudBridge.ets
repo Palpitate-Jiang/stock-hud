@@ -10,6 +10,7 @@
  */
 import { http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { HudWindow } from './HudWindow';
 
 const DOMAIN = 0x0;
@@ -107,6 +108,20 @@ export class HudBridge {
 
   close(): void {
     HudWindow.closeApp();
+  }
+
+  /** 返回键在主界面时由页面调这里退出（等价系统返回退出应用） */
+  exitApp(): void {
+    HudWindow.closeApp();
+  }
+
+  /** 设备类型：phone / tablet / 2in1 … 页面据此启用手机专属布局（隐藏窗口按钮、透明度设置等） */
+  deviceType(): string {
+    try {
+      return String(deviceInfo.deviceType);
+    } catch (err) {
+      return '';
+    }
   }
 
   minimize(): void {

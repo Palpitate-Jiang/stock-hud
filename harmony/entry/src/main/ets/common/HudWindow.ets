@@ -139,6 +139,28 @@ export class HudWindow {
     }
   }
 
+  /**
+   * 系统返回键：交给页面按「返回上一层」处理（关最上层弹层；主界面时页面调 exitApp 退出）。
+   * 页面 __hudBack 不存在（还没加载完）返回 false，走系统默认退出。
+   */
+  static requestBack(): boolean {
+    const c: webview.WebviewController | null = HudWindow.webCtl;
+    if (c === null) return false;
+    try {
+      c.runJavaScript('(function(){if(typeof window.__hudBack==="function"){window.__hudBack();return "1";}return "0";})()')
+        .then((r: string) => {
+          // 页面还没加载完（__hudBack 不存在）：直接退出，避免返回键被吞
+          if (String(r) === '0') HudWindow.closeApp();
+        }).catch((err: Object) => {
+          hilog.warn(DOMAIN, TAG, 'requestBack: %{public}s', JSON.stringify(err));
+        });
+      return true;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'requestBack sync: %{public}s', JSON.stringify(err));
+      return false;
+    }
+  }
+
   /** 原生 -> 页面脚本（无返回值场景：http 回调、返回键模拟 Esc） */
   static runJs(script: string): void {
     const c: webview.WebviewController | null = HudWindow.webCtl;
