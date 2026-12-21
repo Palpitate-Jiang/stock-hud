@@ -11,3 +11,5 @@ local.properties
 
 .sign/
 .cache/
+# 本地数据种子（含个人持仓），由 export-seed.py 生成，不入库
+entry/src/main/ets/common/HudSeed.ets

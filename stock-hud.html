@@ -1105,7 +1105,24 @@
   var $ = function (id) { return document.getElementById(id); };
 
   /* ============ 持久化 ============ */
+  // 鸿蒙端数据种子（window.__hudSeed = { v, data }，由鸿蒙工程在 document-start 注入）。
+  // 仅当种子版本高于本地已导入版本（hud-seed-ver）时覆盖一次持仓数据；重复编译同一版本不会覆盖手机上后来的改动。
+  function applySeed() {
+    try {
+      var seed = window.__hudSeed;
+      if (!seed || !seed.data || !seed.v) return;
+      var cur = Number(localStorage.getItem("hud-seed-ver") || 0);
+      if (cur && cur >= Number(seed.v)) return;
+      var data = {};
+      ["holdings", "watchlist", "cash", "realized", "trades"].forEach(function (k) {
+        if (seed.data[k] !== undefined) data[k] = seed.data[k];
+      });
+      localStorage.setItem(STORE_KEY, JSON.stringify(data));
+      localStorage.setItem("hud-seed-ver", String(seed.v));
+    } catch (e) {}
+  }
   function load() {
+    applySeed();
     try {
       var raw = localStorage.getItem(STORE_KEY);
       if (!raw) return JSON.parse(JSON.stringify(DEFAULT_STATE));

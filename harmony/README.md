@@ -45,10 +45,12 @@ harmony/
 │       │   └── common/
 │       │       ├── HudBridge.ets      __hudNative：HTTP 代理、resize、minimize、close、置顶
 │       │       ├── HudWindow.ets      PC 自由窗口：无边框、靠右上角、内容高度驱动 resize、置顶
-│       │       └── HudShim.ets         注入到页面的 window.hudBridge 垫片
+│       │       ├── HudShim.ets         注入到页面的 window.hudBridge 垫片
+│       │       └── HudSeed.ets         本地生成：数据种子（含个人持仓，不入库，见「数据同步」）
 │       └── resources/
 │           ├── rawfile/stock-hud.html            ← 由根目录同步
 │           └── base/…                           string/color/profile/icon
+├── export-seed.py                     Mac 桌面版持仓 → HudSeed.ets（--empty 生成空种子）
 └── sync-web.sh                        根目录 stock-hud.html → rawfile
 ```
 
@@ -79,8 +81,26 @@ harmony/
 | 手机端界面适配 | — | `body.in-ohos` 收紧顶栏与列表间距/字号，标题不折行、6 字股票名不省略；`body.in-phone` 隐藏右上角最小化/关闭按钮 |
 | 边缘自动隐藏 + 抽屉 | 支持 | ❌ PC 窗口移出屏会被系统回弹，不做；`drawer*` 接口留空 |
 | 全局悬浮（盖在其他应用上） | 支持 | ❌ `SYSTEM_FLOAT_WINDOW` 是受限权限（system_basic ACL，现阶段只对 PC 多人通话/桌面共享场景开放），普通应用申请不到；手机/平板只能是普通全屏或系统小窗/分屏 |
-| 数据存储 | localStorage（userData/stock-hud） | ArkWeb DOM Storage（`domStorageAccess(true)`，应用数据目录），与桌面版不互通，卸载清空 |
+| 数据存储 | localStorage（userData/stock-hud） | ArkWeb DOM Storage（`domStorageAccess(true)`，应用数据目录），卸载清空；可用 `export-seed.py` 一次性导入 Mac 端持仓（见下） |
 | 返回键 | — | 返回上一层（逐层关弹层），主界面再按退出 |
+
+## 从 Mac 桌面版同步持仓数据
+
+手机端和桌面端不共享存储。要把 Mac 看板里的持仓搬到鸿蒙端：
+
+```bash
+cd harmony
+python3 export-seed.py      # 读 Mac 桌面版当前状态 → 生成 HudSeed.ets + 同步 rawfile
+```
+
+然后在 DevEco 里重新 **Run** 一次（与平时装应用的步骤相同）。
+
+- 种子只带数据字段：`holdings / watchlist / cash / realized / trades`；桌面端的透明度、折叠、排序、chartMode 等窗口偏好不带，手机用本地默认。
+- 版本机制：`HudSeed.ets` 的 `HUD_SEED_VERSION` = 导出时的毫秒时间戳；页面 `load()` 只在 `种子版本 > 本地 hud-seed-ver` 时覆盖一次 localStorage，并把版本记到 `hud-seed-ver`。
+  - 同一份种子重复编译安装 **不会** 覆盖手机上后来自己改的数据；
+  - 想再次覆盖/同步，重跑 `export-seed.py`（版本变新）+ 重新 Run 即可。
+- `Index.ets` 在 document-start 注入 `window.__hudSeed = { v, data }`；页面里的 `applySeed()` 负责落库（无种子时直接跳过，桌面/浏览器不受影响）。
+- **`HudSeed.ets` 含个人持仓，已在 `harmony/.gitignore` 排除，不要提交**。新克隆的仓库没有这个文件，先跑一次 `python3 export-seed.py --empty`（生成空种子、version 0，不覆盖任何数据）再编译。
 
 ## 首次构建可能遇到
 
@@ -98,3 +118,4 @@ harmony/
 - **不要提交本机签名文件**：`harmony/.gitignore` 已排除 `build/`、`.hvigor/`、`oh_modules/`、`.sign/`、`.cache/`、`*.hap`，`build-profile.json5` 的 `signingConfigs` 保持空
 - 行情数据来自东财/新浪/腾讯公开接口，仅个人学习自用；上架应用市场需自行评估数据源合规与隐私声明
 - 应用名「持仓看板」、包名 `com.jiang.stockhud`（与桌面版同包名，互不影响）
+- `entry/src/main/ets/common/HudSeed.ets` 保存真实持仓，已入 `.gitignore`，发仓库前确认没有被强加进来（`git check-ignore -v entry/src/main/ets/common/HudSeed.ets`）
