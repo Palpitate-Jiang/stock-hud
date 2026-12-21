@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none">
+  <!-- 菜单栏模板图标（矢量源）：纯黑线条 + 透明底，macOS 自动反色适配深浅色菜单栏 -->
+  <!-- 上升折线 -->
+  <path d="M2.8 12.0 L6.5 7.8 L9.3 9.9 L13.2 4.0"
+        stroke="#000" stroke-width="1.5"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- 箭头 -->
+  <path d="M10.4 4.0 L13.2 4.0 L13.2 6.8"
+        stroke="#000" stroke-width="1.5"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#25313f"/>
+      <stop offset="1" stop-color="#121821"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#c9902a"/>
+      <stop offset="1" stop-color="#ffd166"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 底板：macOS 圆角方 -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#sheen)"/>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none"
+        stroke="#ffffff" stroke-opacity="0.10" stroke-width="3"/>
+
+  <!-- K 线：四根蜡烛 -->
+  <g stroke-linecap="round">
+    <!-- 阳线（红） -->
+    <g stroke="#21c17a" fill="#21c17a">
+      <line x1="268" y1="396" x2="268" y2="726" stroke-width="12" opacity="0.85"/>
+      <rect x="228" y="452" width="80" height="232" rx="14"/>
+    </g>
+    <g stroke="#ff4d5e" fill="#ff4d5e">
+      <line x1="452" y1="330" x2="452" y2="640" stroke-width="12" opacity="0.85"/>
+      <rect x="412" y="390" width="80" height="204" rx="14"/>
+    </g>
+    <!-- 阴线（绿） -->
+    <g stroke="#21c17a" fill="#21c17a">
+      <line x1="636" y1="418" x2="636" y2="756" stroke-width="12" opacity="0.85"/>
+      <rect x="596" y="482" width="80" height="226" rx="14"/>
+    </g>
+    <g stroke="#ff4d5e" fill="#ff4d5e">
+      <line x1="820" y1="300" x2="820" y2="620" stroke-width="12" opacity="0.85"/>
+      <rect x="780" y="352" width="80" height="196" rx="14"/>
+    </g>
+  </g>
+
+  <!-- 均价/趋势线 -->
+  <path d="M198 712 L356 578 L496 610 L650 432 L858 306"
+        fill="none" stroke="url(#gold)" stroke-width="16"
+        stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/>
+  <circle cx="858" cy="306" r="20" fill="#ffd166"/>
+</svg>

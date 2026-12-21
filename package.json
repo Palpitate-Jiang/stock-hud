@@ -1,0 +1,12 @@
+{
+  "name": "stock-hud",
+  "version": "1.0.0",
+  "description": "A股持仓看板悬浮窗",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.2.1"
+  }
+}
