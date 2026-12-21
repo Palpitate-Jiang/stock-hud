@@ -9,13 +9,14 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { HudBridge } from '../common/HudBridge';
 import { HudWindow } from '../common/HudWindow';
 import { HUD_SHIM } from '../common/HudShim';
-import { HUD_SEED_JSON, HUD_SEED_VERSION } from '../common/HudSeed';
+import { HUD_SEED_JSON, HUD_SEED_SYNC, HUD_SEED_VERSION } from '../common/HudSeed';
 
 const DOMAIN = 0x0;
 const TAG = 'StockHud';
 const BG = '#12141a';
 // 数据种子：页面 load() 在种子版本高于本地 hud-seed-ver 时覆盖一次持仓数据
-const HUD_SEED_SCRIPT: string = 'window.__hudSeed={v:' + String(HUD_SEED_VERSION) + ',data:' + HUD_SEED_JSON + '};\n';
+const HUD_SEED_SCRIPT: string = 'window.__hudSeed={v:' + String(HUD_SEED_VERSION) + ',data:' + HUD_SEED_JSON + '};' +
+  'window.__hudSyncDefault=' + JSON.stringify(HUD_SEED_SYNC) + ';\n';
 // 设备类型由原生在 document-start 直接写入，页面主脚本初始化时就能读到（不依赖代理注入时机）
 const HUD_BOOT: string = 'window.__hudPlatform="ohos";window.__hudDevice=' +
   JSON.stringify(String(deviceInfo.deviceType)) + ';\n' + HUD_SEED_SCRIPT + HUD_SHIM;

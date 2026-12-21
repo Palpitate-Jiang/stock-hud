@@ -81,26 +81,45 @@ harmony/
 | 手机端界面适配 | — | `body.in-ohos` 收紧顶栏与列表间距/字号，标题不折行、6 字股票名不省略；`body.in-phone` 隐藏右上角最小化/关闭按钮 |
 | 边缘自动隐藏 + 抽屉 | 支持 | ❌ PC 窗口移出屏会被系统回弹，不做；`drawer*` 接口留空 |
 | 全局悬浮（盖在其他应用上） | 支持 | ❌ `SYSTEM_FLOAT_WINDOW` 是受限权限（system_basic ACL，现阶段只对 PC 多人通话/桌面共享场景开放），普通应用申请不到；手机/平板只能是普通全屏或系统小窗/分屏 |
-| 数据存储 | localStorage（userData/stock-hud） | ArkWeb DOM Storage（`domStorageAccess(true)`，应用数据目录），卸载清空；可用 `export-seed.py` 一次性导入 Mac 端持仓（见下） |
+| 数据存储 | localStorage（userData/stock-hud） | ArkWeb DOM Storage（`domStorageAccess(true)`，应用数据目录），卸载清空；日常经局域网 `GET /state` 从 Mac 同步，首次/离线用种子（见「与 Mac 桌面版同步数据」） |
 | 返回键 | — | 返回上一层（逐层关弹层），主界面再按退出 |
 
-## 从 Mac 桌面版同步持仓数据
+## 与 Mac 桌面版同步数据
 
-手机端和桌面端不共享存储。要把 Mac 看板里的持仓搬到鸿蒙端：
+两种方式：日常用**局域网自动同步**（Mac 为唯一编辑端）；首次安装/没配过网络时用**种子**兜底。
+
+### 局域网自动同步（日常）
+
+Mac 端（`sync-server.js`，端口 `18765`）：
+- **看板应用开着即在线**：`~/Applications/持仓看板.app`（或开发态 `npx electron .`）启动时自动起 HTTP 服务，监听 `0.0.0.0:18765`，从页面 localStorage 读实时状态。启动日志会打印 `[sync] 手机端同步地址: http://<Mac IP>:18765/state`。
+- 看板没开时想同步：在仓库根目录 `node sync-server.js`（用 `read_state.py` 读桌面 localStorage，效果一样）。
+- 手机与 Mac 必须在**同一 Wi-Fi**；首次运行可能弹 macOS 防火墙「允许接受传入网络连接」→ 允许；路由器开了 AP 隔离/访客网络会连不上。
+- 接口：`GET /state` → `{ v, data }`（`data` 只含 `holdings / watchlist / cash / realized / trades`，`v` 在数据变化时递增）；`GET /ping` → `stock-hud-sync`。**只监听局域网、无鉴权，不要把 18765 映射到公网。**
+
+手机端（鸿蒙，见 `stock-hud.html` 的「局域网同步」段）：
+- 设置面板最上方新增「Mac 同步（局域网）」：
+  - 地址（`IP` 或 `IP:端口`，只填 IP 会补 `:18765`）首次由种子里的 `HUD_SEED_SYNC` 自动填好（`export-seed.py` 导出时探测本机局域网 IP）；之后可在设置里手改。
+  - 打开 App 自动拉一次，之后每 60 秒静默拉一次；设置里「立即同步」可手动拉；状态行显示 `已从 Mac 同步 HH:MM` / `已是最新` / `连不上 Mac：…`。
+  - 同步只写 5 个数据字段，手机的排序/折叠/主题/图表模式等本地偏好保留。
+  - **冲突规则：Mac 为唯一编辑端**——手机端改仓/记账会被下一次同步覆盖回 Mac 的版本（在 Mac 上改，手机端只看）。
+- 白名单：`HudBridge.ets` 的 `isLanSyncUrl()` 仅放行 `http://` + 私网 IP（`10.*` / `172.16-31.*` / `192.168.*`）/ `localhost` / `*.local` + 18765 端口；其余域名仍走原白名单。改端口要同步改这里和 `sync-server.js`。
+- 连不上时 App 用本地缓存照常工作；Mac 端服务重启/手机换网络都不影响本地数据。
+
+### 种子（首次安装 / 没有局域网时）
 
 ```bash
 cd harmony
 python3 export-seed.py      # 读 Mac 桌面版当前状态 → 生成 HudSeed.ets + 同步 rawfile
 ```
 
-然后在 DevEco 里重新 **Run** 一次（与平时装应用的步骤相同）。
+然后在 DevEco 里重新 **Run** 一次（与平时装应用步骤相同）。
 
-- 种子只带数据字段：`holdings / watchlist / cash / realized / trades`；桌面端的透明度、折叠、排序、chartMode 等窗口偏好不带，手机用本地默认。
-- 版本机制：`HudSeed.ets` 的 `HUD_SEED_VERSION` = 导出时的毫秒时间戳；页面 `load()` 只在 `种子版本 > 本地 hud-seed-ver` 时覆盖一次 localStorage，并把版本记到 `hud-seed-ver`。
-  - 同一份种子重复编译安装 **不会** 覆盖手机上后来自己改的数据；
-  - 想再次覆盖/同步，重跑 `export-seed.py`（版本变新）+ 重新 Run 即可。
-- `Index.ets` 在 document-start 注入 `window.__hudSeed = { v, data }`；页面里的 `applySeed()` 负责落库（无种子时直接跳过，桌面/浏览器不受影响）。
-- **`HudSeed.ets` 含个人持仓，已在 `harmony/.gitignore` 排除，不要提交**。新克隆的仓库没有这个文件，先跑一次 `python3 export-seed.py --empty`（生成空种子、version 0，不覆盖任何数据）再编译。
+- 种子只带数据字段 `holdings / watchlist / cash / realized / trades` 和同步地址 `HUD_SEED_SYNC`；桌面端的透明度、折叠、排序、chartMode 等偏好不带，手机用本地默认。
+- 版本机制：`HUD_SEED_VERSION` = 导出时毫秒时间戳；页面 `load()` 只在 `种子版本 > 本地 hud-seed-ver` 时覆盖一次，并把版本写进 `hud-seed-ver`。
+  - 同一份种子重复编译安装**不会**覆盖手机上的数据；
+  - 想重新下发，重跑 `export-seed.py`（版本变新）+ 重新 Run；换 Wi-Fi/IP 变了也可重导（会同时刷新同步地址）。
+- `Index.ets` 在 document-start 注入 `window.__hudSeed = { v, data }` 与 `window.__hudSyncDefault`；页面 `applySeed()` 负责落库，`applySeed` 时顺带写入 `hud-sync-url`。无种子时桌面/浏览器直接跳过。
+- **`HudSeed.ets` 含个人持仓，已在 `harmony/.gitignore` 排除，不要提交**。新克隆仓库没有该文件，先 `python3 export-seed.py --empty`（version 0 空种子，不覆盖数据）再编译。
 
 ## 首次构建可能遇到
 

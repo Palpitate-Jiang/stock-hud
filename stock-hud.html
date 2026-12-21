@@ -575,6 +575,9 @@
   .tr-foot button.primary.sell { background: var(--down); border-color: var(--down); }
 
   .hint { font-size: 10px; color: var(--dimmer); line-height: 1.5; }
+  .sync-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+  .sync-row .hint { flex: 1; min-width: 0; }
+  #fieldSync > label { text-transform: none; letter-spacing: 0; }
 
   /* 分时 / 日K 切换按钮 */
   .sp-tabs { display: inline-flex; gap: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
@@ -857,6 +860,8 @@
   body.in-ohos .bar-menu { flex: none; }
   /* 手机：无窗口可最小化/关闭，去掉两个按钮；透明度在 ArkWeb 全屏壳里无效果，隐藏两档设置 */
   body.in-phone #btnMin, body.in-phone #btnHide, body.in-phone #fieldOpacity { display: none; }
+  /* Mac 局域网同步设置只对鸿蒙端显示（桌面端自己是权威源，无需同步入口） */
+  body:not(.in-ohos) #fieldSync { display: none; }
   /* 列表行：手机屏宽（360vp 起）收窄固定列，把横向空间让给股票名称 */
   body.in-ohos .row { padding: 8px 10px; }
   body.in-ohos .r1 { gap: 5px; }
@@ -931,6 +936,14 @@
         <button id="stClose">×</button>
       </div>
       <div class="st-body">
+        <div class="field" id="fieldSync">
+          <label>Mac 同步（局域网）<b id="syncInfo"></b></label>
+          <input type="text" id="inpSyncUrl" placeholder="192.168.1.5 或 192.168.1.5:18765" autocomplete="off" spellcheck="false">
+          <div class="sync-row">
+            <button class="mini" id="btnSyncNow" type="button">立即同步</button>
+            <span class="hint">同一 Wi-Fi，Mac 看板开着即可自动同步；持仓/自选/成交以 Mac 为准，手机端编辑会被覆盖。</span>
+          </div>
+        </div>
         <div class="field" id="fieldOpacity">
           <label>平时透明度 <b id="opVal">4%</b></label>
           <input type="range" id="opRange" min="0" max="60" step="1" value="4">
@@ -1105,6 +1118,34 @@
   var $ = function (id) { return document.getElementById(id); };
 
   /* ============ 持久化 ============ */
+  var SYNC_URL_KEY = "hud-sync-url";
+  var SYNC_FIELDS = ["holdings", "watchlist", "cash", "realized", "trades"];
+  // 把用户输入的「Mac 地址」规范化成完整 /state URL（补 http://、补 18765 端口）
+  function normSyncUrl(v) {
+    v = String(v || "").trim().replace(/\/+$/, "");
+    if (!v) return "";
+    if (!/^https?:\/\//i.test(v)) v = "http://" + v;
+    var m = /^(https?:\/\/)([^\/]+)(\/.*)?$/i.exec(v);
+    if (m && m[2].indexOf(":") < 0) v = m[1] + m[2] + ":18765" + (m[3] || "");
+    if (!/\/state$/i.test(v)) v += "/state";
+    return v;
+  }
+  function pickSyncData(src) {
+    var out = {};
+    if (!src || typeof src !== "object") return out;
+    SYNC_FIELDS.forEach(function (k) { if (src[k] !== undefined) out[k] = src[k]; });
+    return out;
+  }
+  // 键序无关的稳定序列化：判断本地与 Mac 数据是否一致
+  function stableStr(v) {
+    if (Array.isArray(v)) return "[" + v.map(stableStr).join(",") + "]";
+    if (v && typeof v === "object") {
+      return "{" + Object.keys(v).sort().map(function (k) {
+        return JSON.stringify(k) + ":" + stableStr(v[k]);
+      }).join(",") + "}";
+    }
+    return JSON.stringify(v === undefined ? null : v);
+  }
   // 鸿蒙端数据种子（window.__hudSeed = { v, data }，由鸿蒙工程在 document-start 注入）。
   // 仅当种子版本高于本地已导入版本（hud-seed-ver）时覆盖一次持仓数据；重复编译同一版本不会覆盖手机上后来的改动。
   function applySeed() {
@@ -1119,6 +1160,7 @@
       });
       localStorage.setItem(STORE_KEY, JSON.stringify(data));
       localStorage.setItem("hud-seed-ver", String(seed.v));
+      if (seed.sync) localStorage.setItem(SYNC_URL_KEY, normSyncUrl(seed.sync));
     } catch (e) {}
   }
   function load() {
@@ -1167,6 +1209,70 @@
   }
   function save() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+  }
+
+  /* ============ 局域网同步（手机 ← Mac，Mac 为唯一编辑端） ============ */
+  var syncBusy = false;
+  var syncInfo = "";
+  function setSyncInfo(t) {
+    syncInfo = t || "";
+    var el = $("syncInfo");
+    if (el) el.textContent = syncInfo;
+  }
+  function currentSyncUrl() {
+    try { return normSyncUrl(localStorage.getItem(SYNC_URL_KEY) || ""); } catch (e) { return ""; }
+  }
+  // 并入 Mac 的数据：只替换 5 个数据字段，主题/排序/折叠等手机本地偏好保留
+  function applyRemote(data) {
+    var incoming = pickSyncData(data);
+    if (incoming.holdings === undefined && incoming.cash === undefined) return false;
+    var cur = {};
+    try { cur = JSON.parse(localStorage.getItem(STORE_KEY) || "{}") || {}; } catch (e) { cur = {}; }
+    if (stableStr(pickSyncData(cur)) === stableStr(incoming)) return false;
+    var next = Object.assign({}, cur, incoming);
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(next)); } catch (e) { return false; }
+    state = load();
+    return true;
+  }
+  function syncNow(manual) {
+    var url = currentSyncUrl();
+    if (!url) { if (manual) setSyncInfo("先填 Mac 同步地址"); return Promise.resolve(false); }
+    if (syncBusy) return Promise.resolve(false);
+    if (!window.hudBridge || !window.hudBridge.httpGet) {
+      if (manual) setSyncInfo("当前环境不支持同步");
+      return Promise.resolve(false);
+    }
+    syncBusy = true;
+    if (manual) setSyncInfo("同步中…");
+    return window.hudBridge.httpGet(url, 5000).then(function (r) {
+      syncBusy = false;
+      if (!r || !r.ok) {
+        var why = r && r.err ? String(r.err) : (r && r.status ? "HTTP " + r.status : "无响应");
+        setSyncInfo("连不上 Mac：" + why.slice(0, 32));
+        return false;
+      }
+      var j;
+      try { j = JSON.parse(r.body); } catch (e) { setSyncInfo("Mac 返回格式不对"); return false; }
+      if (!j || !j.data) { setSyncInfo("Mac 没返回数据"); return false; }
+      var changed = applyRemote(j.data);
+      var d = new Date();
+      setSyncInfo((changed ? "已从 Mac 同步 " : "已是最新 ") +
+        ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2));
+      if (changed) render();
+      return changed;
+    }).catch(function (e) {
+      syncBusy = false;
+      setSyncInfo("同步失败：" + String(e).slice(0, 24));
+      return false;
+    });
+  }
+  function saveSyncUrlFromInput() {
+    try {
+      var v = normSyncUrl($("inpSyncUrl").value);
+      if (v) localStorage.setItem(SYNC_URL_KEY, v);
+      else localStorage.removeItem(SYNC_URL_KEY);
+      $("inpSyncUrl").value = v.replace(/^http:\/\//, "").replace(/\/state$/, "");
+    } catch (e) {}
   }
 
   /* ============ 工具函数 ============ */
@@ -2908,6 +3014,8 @@
     renderChips();
     $("qInput").value = "";
     $("qRes").hidden = true;
+    $("inpSyncUrl").value = currentSyncUrl().replace(/^http:\/\//, "").replace(/\/state$/, "");
+    setSyncInfo(syncInfo);
     $("settings").hidden = false;
     $("hud").classList.add("st-open");
     if (isElectron && window.hudBridge.resize) window.hudBridge.resize(0, 680);
@@ -3205,12 +3313,17 @@
   });
 
   $("btnGear").addEventListener("click", openSettings);
+  $("btnSyncNow").addEventListener("click", function () {
+    saveSyncUrlFromInput();
+    syncNow(true);
+  });
   $("btnFootSet").addEventListener("click", openSettings);
   $("btnLedger").addEventListener("click", function () { openLedger(null); });
   $("stClose").addEventListener("click", closeSettings);
   $("stCancel").addEventListener("click", closeSettings);
 
   $("stSave").addEventListener("click", function () {
+    saveSyncUrlFromInput();
     state.holdings = collectEditor();
     // 同一标的不能既在持仓又在自选
     var held = {};
@@ -3221,6 +3334,7 @@
     closeSettings();
     quotes = {};
     refresh(true).then(schedule, schedule);
+    syncNow(false);
   });
 
   $("btnAddRow").addEventListener("click", function () {
@@ -3628,6 +3742,12 @@
   });
 
   /* ============ 启动 ============ */
+  // 首次（无本地地址）用种子/构建注入的默认局域网同步地址
+  try {
+    if (isOhos && window.__hudSyncDefault && !localStorage.getItem(SYNC_URL_KEY)) {
+      localStorage.setItem(SYNC_URL_KEY, normSyncUrl(String(window.__hudSyncDefault)));
+    }
+  } catch (e) {}
   applyTheme(state.theme);
   applyTransparency(state.transparency);
   applyHoverTransparency(state.hoverTransparency);
@@ -3639,6 +3759,11 @@
   renderIdx();
   render();
   refresh().then(schedule);
+  // 局域网同步：启动拉一次，之后每分钟静默拉一次（仅手机端配置了地址时）
+  syncNow(false);
+  setInterval(function () {
+    if (!document.hidden && !syncBusy) syncNow(false);
+  }, 60000);
 })();
 </script>
 </body>

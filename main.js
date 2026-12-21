@@ -3,6 +3,7 @@ const {
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const { createSyncServer } = require("./sync-server");
 
 // 固定 userData 目录：开发态（electron .）与打包后的 .app 共用同一份数据，
 // 持仓 / 窗口位置 / 透明度等切换运行方式都不会丢。必须在 ready 之前设。
@@ -550,6 +551,15 @@ app.whenReady().then(() => {
 
   createWindow();
   createTray();
+
+  // 局域网同步：手机端（鸿蒙看板）通过 GET /state 拉当前持仓数据；看板开着即在线
+  createSyncServer(async () => {
+    if (!win || win.isDestroyed()) return null;
+    const raw = await win.webContents.executeJavaScript('localStorage.getItem("stock-hud-v1")');
+    try { return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }).catch((err) => {
+    console.warn("[sync] 局域网同步服务未启动: " + ((err && err.message) || err));
+  });
 
   globalShortcut.register("CommandOrControl+Shift+H", toggleVisible);
 

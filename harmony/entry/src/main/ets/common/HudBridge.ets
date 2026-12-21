@@ -19,6 +19,22 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
   '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const REFERER = 'https://finance.sina.com.cn/';
 
+// 手机端 ↔ Mac 局域网同步（sync-server.js，端口 18765）：
+// 只放行 http + 私网/localhost/.local 主机 + 18765 端口，避免被当成通用内网代理
+export function isLanSyncUrl(u: string): boolean {
+  const s: string = String(u);
+  if (!s.startsWith('http://')) return false;
+  const rest: string = s.substring(7);
+  const slash: number = rest.indexOf('/');
+  const hostPort: string = slash >= 0 ? rest.substring(0, slash) : rest;
+  const colon: number = hostPort.lastIndexOf(':');
+  if (colon < 0 || hostPort.substring(colon + 1) !== '18765') return false;
+  const h: string = hostPort.substring(0, colon).toLowerCase();
+  if (h === 'localhost' || h === '127.0.0.1') return true;
+  if (/^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  return /\.local$/.test(h);
+}
+
 // 与桌面版 main.js 的 HTTP_ALLOW 保持一致
 const HTTP_ALLOW: string[] = [
   'qt.gtimg.cn', 'sqt.gtimg.cn', 'smartbox.gtimg.cn', 'web.ifzq.gtimg.cn',
@@ -62,7 +78,7 @@ export class HudBridge {
       const u: string = String(url);
       const m = u.match(/^https?:\/\/([^\/:?#]+)/);
       const host: string = m !== null && m.length > 1 ? m[1] : '';
-      if (HTTP_ALLOW.indexOf(host) < 0) {
+      if (HTTP_ALLOW.indexOf(host) < 0 && !isLanSyncUrl(u)) {
         hilog.warn(DOMAIN, TAG, 'http blocked host: %{public}s', host);
         resolve(new HttpReply(false, 0, '', 'host not allowed: ' + host));
         return;

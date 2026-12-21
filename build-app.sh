@@ -60,7 +60,7 @@ done
 echo "==> 3/6 放入应用代码"
 APPDIR="$APP/Contents/Resources/app"
 mkdir -p "$APPDIR"
-cp main.js preload.js stock-hud.html package.json "$APPDIR"/
+cp main.js preload.js stock-hud.html sync-server.js package.json "$APPDIR"/
 cp -R assets "$APPDIR/"/assets
 rm -f "$APPDIR/assets/app-icon.icns"          # 图标只给 .app 用，不进包
 # 运行时不依赖 node_modules；确认没有 dependencies 才继续

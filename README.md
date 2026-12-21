@@ -25,6 +25,7 @@ open ~/Applications/持仓看板.app
 - 手机 / 平板：全屏 App，布局与桌面版一致
 - 2in1 / PC：自由窗口 + 无边框 + 置顶（`ohos.permission.WINDOW_TOPMOST`）
 - 系统不允许普通应用全局悬浮（`SYSTEM_FLOAT_WINDOW` 受限权限），手机端没有置顶悬浮窗与边缘抽屉
+- 数据同步：Mac 看板开着时在局域网 `18765` 提供 `GET /state`，鸿蒙端设置里填 Mac 地址（种子自动带）后自动拉取；`node sync-server.js` 可单独起服务；细节见 [harmony/README.md](harmony/README.md)
 - 结构、构建步骤、桥接协议与差异见 [harmony/README.md](harmony/README.md)
 
 ## 快速开始（从源码）
