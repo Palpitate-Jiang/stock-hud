@@ -569,6 +569,7 @@ app.whenReady().then(() => {
 const HTTP_ALLOW = [
   "qt.gtimg.cn", "sqt.gtimg.cn", "smartbox.gtimg.cn", "web.ifzq.gtimg.cn",
   "push2.eastmoney.com", "push2his.eastmoney.com", "searchapi.eastmoney.com",
+  "push2delay.eastmoney.com", "82.push2.eastmoney.com",
   "money.finance.sina.com.cn", "quotes.sina.cn"
 ];
 

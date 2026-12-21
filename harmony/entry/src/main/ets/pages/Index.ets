@@ -1,7 +1,7 @@
 /**
  * 鸿蒙入口页：整屏 ArkWeb 加载 rawfile 里的 stock-hud.html（与桌面版同一份单文件页面）。
- * 页面侧依赖的 window.hudBridge 由 HUD_SHIM 在 document start 注入，
- * 原生能力（HTTP 代理、窗口控制）由 javaScriptProxy 注入的 __hudNative 提供。
+ * 页面侧依赖的 window.hudBridge 由页面头部自举（检测到 __hudNative 即建桥），
+ * HUD_SHIM 作为 document-start 备份注入；原生能力（HTTP 代理、窗口控制）由 javaScriptProxy 注入的 __hudNative 提供。
  */
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -12,6 +12,9 @@ import { HUD_SHIM } from '../common/HudShim';
 const DOMAIN = 0x0;
 const TAG = 'StockHud';
 const BG = '#12141a';
+const DIAG_JS = '(function(){try{return JSON.stringify({es:!!(window.hudBridge&&window.hudBridge.isElectron),' +
+  'shim:!!(window.hudBridge&&window.hudBridge.__hudShim),nat:!!window.__hudNative,' +
+  'rows:document.querySelectorAll(".row").length});}catch(e){return "diag err: "+e;}})()';
 
 @Entry
 @Component
@@ -50,12 +53,24 @@ struct Index {
         .javaScriptProxy({
           object: this.bridge,
           name: '__hudNative',
-          methodList: ['httpGet', 'resize', 'close', 'minimize', 'toggleAlwaysOnTop', 'drawerOpen',
+          methodList: ['httpGetAsync', 'resize', 'close', 'minimize', 'toggleAlwaysOnTop', 'drawerOpen',
             'setOverlay', 'log'],
-          asyncMethodList: [],
+          asyncMethodList: ['httpGet'],
           controller: this.controller
         })
         .javaScriptOnDocumentStart([{ script: HUD_SHIM, scriptRules: ['*'] }])
+        .onPageEnd(() => {
+          // 输出桥接诊断：DevEco Log 过滤 StockHud 即可看到
+          try {
+            this.controller.runJavaScript(DIAG_JS).then((r: string) => {
+              hilog.info(DOMAIN, TAG, 'page diag: %{public}s', r);
+            }).catch((err: Object) => {
+              hilog.warn(DOMAIN, TAG, 'page diag err: %{public}s', JSON.stringify(err));
+            });
+          } catch (err) {
+            hilog.warn(DOMAIN, TAG, 'page diag sync: %{public}s', JSON.stringify(err));
+          }
+        })
     }
     .width('100%')
     .height('100%')

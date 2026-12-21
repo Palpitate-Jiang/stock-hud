@@ -1,42 +1,61 @@
 /**
  * 注入到 ArkWeb 页面（javaScriptOnDocumentStart，早于 stock-hud.html 自身脚本执行）的垫片。
  *
- * 作用：把桌面版 preload.js 暴露的 window.hudBridge 用 JS 补齐，页面代码一行不用改：
- *  - httpGet / resize / close / minimize / toggleAlwaysOnTop 转发给原生注入对象 window.__hudNative
- *    （见 HudBridge.ets，经 javaScriptProxy 注入）
- *  - onDrawer / onEdgeHint / onToggleCompact 这类「原生回调渲染层」的接口无法跨桥传函数，
- *    这里在页面侧存回调，由原生用 runJavaScript 调 window.__hudEmit(kind, payload) 触发
- *  - isElectron: true 让页面走 Electron 版布局（.hud 撑满窗口宽度、隐藏浏览器拖拽逻辑）
- *  - __hudEsc() 供鸿蒙返回键调用，模拟 Esc 关闭当前弹层
- *  - 监听弹层开关并同步给原生，返回键据此决定「关弹层」还是「退出应用」
+ * 说明：stock-hud.html 头部已自带一份等价的自举垫片（window.__hudNative 存在时自建 hudBridge），
+ * 本文件是 document-start 层面的同款备份，两者谁先执行都可以，靠 __hudShim 标记避免重复定义。
+ *
+ *  - httpGet：调 sync 方法的 __hudNative.httpGetAsync(url, ms, id)，结果由原生
+ *    runJavaScript('__hudHttpDone(id, "json")') 回来 —— 不依赖 javaScriptProxy 的 Promise 返回
+ *  - onDrawer / onEdgeHint / onToggleCompact：页面侧存回调，原生 __hudEmit 触发
+ *  - __hudEsc()：鸿蒙返回键调用，模拟 Esc 关闭弹层；syncOverlay 把弹层状态同步给原生
  */
 export const HUD_SHIM: string = [
   '(function () {',
   '  if (window.hudBridge && window.hudBridge.__hudShim) return;',
+  '  var nat0 = window.__hudNative;',
+  '  if (!nat0) return;',
   '  var listeners = { drawer: [], compact: [], hint: [] };',
+  '  var pending = {}, seq = 0;',
   '  function fire(kind, payload) {',
   '    var list = listeners[kind] || [];',
   '    for (var i = 0; i < list.length; i++) { try { list[i](payload); } catch (e) {} }',
   '  }',
   '  function reg(kind, cb) { if (typeof cb === "function") listeners[kind].push(cb); }',
   '  function nat() { return window.__hudNative; }',
+  '  window.__hudHttpDone = function (id, payload) {',
+  '    var p = pending[id];',
+  '    if (!p) return;',
+  '    delete pending[id];',
+  '    clearTimeout(p.timer);',
+  '    var obj = payload;',
+  '    if (typeof obj === "string") { try { obj = JSON.parse(obj); } catch (e) { obj = null; } }',
+  '    if (!obj || typeof obj !== "object") obj = { ok: false, status: 0, body: "", err: "bad bridge payload" };',
+  '    p.resolve(obj);',
+  '  };',
+  '  function httpGet(url, ms) {',
+  '    ms = Math.max(1000, Number(ms) || 6000);',
+  '    return new Promise(function (resolve) {',
+  '      var id = ++seq;',
+  '      var timer = setTimeout(function () {',
+  '        if (pending[id]) { delete pending[id]; resolve({ ok: false, status: 0, body: "", err: "bridge timeout" }); }',
+  '      }, ms + 5000);',
+  '      pending[id] = { resolve: resolve, timer: timer };',
+  '      try {',
+  '        nat().httpGetAsync(String(url), ms, id);',
+  '      } catch (e) {',
+  '        delete pending[id]; clearTimeout(timer);',
+  '        resolve({ ok: false, status: 0, body: "", err: "bridge call failed: " + e });',
+  '      }',
+  '    });',
+  '  }',
   '  window.hudBridge = {',
   '    __hudShim: true,',
   '    isElectron: true,',
-  '    httpGet: function (url, ms) {',
-  '      try {',
-  '        return nat().httpGet(String(url), Number(ms) || 6000).then(function (raw) {',
-  '          if (typeof raw === "string") {',
-  '            try { return JSON.parse(raw); } catch (e) {}',
-  '          }',
-  '          return raw || { ok: false, status: 0, body: "", err: "native" };',
-  '        });',
-  '      } catch (e) { return Promise.reject(e); }',
-  '    },',
+  '    httpGet: httpGet,',
   '    resize: function (w, h) { try { nat().resize(Number(w) || 0, Number(h) || 0); } catch (e) {} },',
   '    close: function () { try { nat().close(); } catch (e) {} },',
   '    minimize: function () { try { nat().minimize(); } catch (e) {} },',
-  '    toggleAlwaysOnTop: function () { try { return nat().toggleAlwaysOnTop(); } catch (e) { return false; } },',
+  '    toggleAlwaysOnTop: function () { try { return !!nat().toggleAlwaysOnTop(); } catch (e) { return false; } },',
   '    drawerOpen: function () { try { nat().drawerOpen(); } catch (e) {} },',
   '    onToggleCompact: function (cb) { reg("compact", cb); },',
   '    onEdgeHint: function (cb) { reg("hint", cb); },',
@@ -57,12 +76,14 @@ export const HUD_SHIM: string = [
   '        var el = document.getElementById(ids[i]);',
   '        if (el && !el.hidden) { open = true; break; }',
   '      }',
-  '      if (nat() && nat().setOverlay) nat().setOverlay(open);',
+  '      if (nat().setOverlay) nat().setOverlay(open);',
   '    } catch (e) {}',
   '  }',
   '  document.addEventListener("click", function () { setTimeout(syncOverlay, 80); }, true);',
   '  document.addEventListener("keydown", function (e) { if (e && e.key === "Escape") setTimeout(syncOverlay, 80); }, true);',
-  '  setTimeout(syncOverlay, 600);',
+  '  window.addEventListener("error", function (ev) {',
+  '    try { if (nat().log) nat().log("js error: " + (ev && ev.message) + " @" + (ev && ev.filename) + ":" + (ev && ev.lineno)); } catch (e) {}',
+  '  });',
   '  var css = "body.in-electron .hud{border-radius:0 !important;border-left:0 !important;border-right:0 !important;max-width:none !important;} .dh{touch-action:none;overflow:hidden;} .list{overscroll-behavior:contain;}";',
   '  document.addEventListener("DOMContentLoaded", function () {',
   '    try {',
@@ -71,5 +92,6 @@ export const HUD_SHIM: string = [
   '      document.head.appendChild(st);',
   '    } catch (e) {}',
   '  });',
+  '  try { if (nat().log) nat().log("hudBridge: document-start shim ready"); } catch (e) {}',
   '})();'
 ].join('\n');

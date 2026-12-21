@@ -54,11 +54,11 @@ harmony/
 
 ## 桥接协议（和桌面版 preload 对齐）
 
-`HudShim.ets` 在 document start 阶段定义 `window.hudBridge`（`isElectron: true`），页面代码无需修改：
+`stock-hud.html` 头部自带一份自举垫片（检测到 `window.__hudNative` 即在页面内建出 `window.hudBridge`），`HudShim.ets` 只是 document-start 层的同款备份，两者靠 `__hudShim` 标记互斥，不依赖注入时序：
 
 | 页面调用 | 走向 | 原生实现 |
 |---|---|---|
-| `hudBridge.httpGet(url, ms)` | `__hudNative.httpGet` → Promise\<JSON 字符串\> → 垫片 `JSON.parse` 成 `{ok,status,body,err}` | `HudBridge.ets`，`@kit.NetworkKit` http，域名白名单与桌面版一致 |
+| `hudBridge.httpGet(url, ms)` | `__hudNative.httpGetAsync(url, ms, id)`（同步 void）→ 原生 `runJavaScript('__hudHttpDone(id, "json")')` 回调 → 垫片解析 Promise | `HudBridge.ets`，`@kit.NetworkKit` http，域名白名单与桌面版一致（含 push2delay / 82.push2 备用域名）；不走 javaScriptProxy 的 Promise 返回，避开各版本 ArkWeb 差异 |
 | `hudBridge.resize(0, h)` | `__hudNative.resize` | `HudWindow.applyContentSize`：仅 2in1/PC 调整窗口高度；手机忽略 |
 | `hudBridge.minimize()` / `close()` | `__hudNative.minimize` / `close` | PC：窗口最小化；`close` → `terminateSelf` 退出 |
 | `hudBridge.toggleAlwaysOnTop()` | `__hudNative.toggleAlwaysOnTop` | `setWindowTopmost` 切换置顶 |
@@ -87,7 +87,7 @@ harmony/
 | 签名相关报错 | 配 `Automatically generate signature`；`build-profile.json5` 里 `signingConfigs` 保持空数组，不要手写证书 |
 | 提示 `ohos.permission.WINDOW_TOPMOST` 权限不合法 | 该权限是 normal（API 13+），低版本 SDK 或特殊签名 profile 下删掉 `module.json5` 里这条即可，只影响 PC 置顶 |
 | 运行时置顶无效 / 日志 `setWindowTopmost failed` | 接口仅在 2in1 生效，手机忽略属正常；检查权限声明是否保留 |
-| 行情一直空 | 先看 `httpGet failed` 日志：模拟器网络需通外网；域名白名单在 `HudBridge.ets` 的 `HTTP_ALLOW`，与桌面版保持一致 |
+| 行情一直空 | 看 DevEco Log（过滤 `StockHud`）：`page diag` 里 `es/shim/nat` 应全为 true；`http <host> -> <code>` 看具体是域名被拦、HTTP 非 2xx 还是 `request failed` 异常。前端已全部走原生桥（东财行情也不再走页面 fetch），页面报错会打在 `h5:` 日志 |
 | 图标报规范错误（上架时） | 当前用普通 png（`$media:icon` / `$media:app_icon` / `$media:startIcon`）；上架前按规范换成分层图标 `layered_image`（背景 + 前景） |
 
 ## 上架前注意

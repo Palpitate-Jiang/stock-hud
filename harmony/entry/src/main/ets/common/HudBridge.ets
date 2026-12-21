@@ -2,9 +2,11 @@
  * 注入给网页的原生桥（javaScriptProxy name = '__hudNative'）。
  * 对应桌面版 main.js 的 hud:http / hud:resize / hud:close / hud:minimize / hud:toggle-top。
  *
- * 约定：httpGet 返回 Promise<string>，内容是 HttpReply 的 JSON 字符串；
- * 垫片（HudShim.ets）在页面侧 JSON.parse 成 { ok, status, body, err }，与桌面版 preload 协议一致。
- * 只跨桥传 string / number / boolean，避免对象序列化差异。
+ * 网页侧（stock-hud.html 头部自举的 shim / HudShim.ets）：
+ *  - 首选 httpGetAsync(url, ms, id)：同步无返回，结果通过 runJavaScript 回调 window.__hudHttpDone(id, jsonString)
+ *    —— 不依赖 javaScriptProxy 的 Promise 返回值能力，各版本 ArkWeb 都稳
+ *  - httpGet(url, ms) 保留 Promise 形式，注册在 asyncMethodList，供 DevTools 手动调试
+ * 结果统一是 HttpReply 的 JSON 字符串：{ ok, status, body, err }，与桌面版 preload 协议一致。
  */
 import { http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -20,6 +22,7 @@ const REFERER = 'https://finance.sina.com.cn/';
 const HTTP_ALLOW: string[] = [
   'qt.gtimg.cn', 'sqt.gtimg.cn', 'smartbox.gtimg.cn', 'web.ifzq.gtimg.cn',
   'push2.eastmoney.com', 'push2his.eastmoney.com', 'searchapi.eastmoney.com',
+  'push2delay.eastmoney.com', '82.push2.eastmoney.com',
   'money.finance.sina.com.cn', 'quotes.sina.cn'
 ];
 
@@ -38,13 +41,29 @@ class HttpReply {
 }
 
 export class HudBridge {
+  /** 网页回调通道：结果经 runJavaScript 送回 window.__hudHttpDone(id, jsonString) */
+  httpGetAsync(url: string, timeoutMs: number, reqId: number): void {
+    const id: number = Number(reqId);
+    this.doGet(String(url), Number(timeoutMs) || 6000).then((rep: HttpReply) => {
+      const raw: string = JSON.stringify(rep);
+      const lit: string = JSON.stringify(raw);
+      HudWindow.runJs('window.__hudHttpDone && window.__hudHttpDone(' + id.toString() + ',' + lit + ')');
+    });
+  }
+
+  /** Promise 形式（asyncMethodList）：仅调试用，页面主链路走 httpGetAsync */
   httpGet(url: string, timeoutMs: number): Promise<string> {
-    return new Promise<string>((resolve) => {
+    return this.doGet(String(url), Number(timeoutMs) || 6000).then((rep: HttpReply) => JSON.stringify(rep));
+  }
+
+  private doGet(url: string, timeoutMs: number): Promise<HttpReply> {
+    return new Promise<HttpReply>((resolve) => {
       const u: string = String(url);
       const m = u.match(/^https?:\/\/([^\/:?#]+)/);
       const host: string = m !== null && m.length > 1 ? m[1] : '';
       if (HTTP_ALLOW.indexOf(host) < 0) {
-        resolve(JSON.stringify(new HttpReply(false, 0, '', 'host not allowed')));
+        hilog.warn(DOMAIN, TAG, 'http blocked host: %{public}s', host);
+        resolve(new HttpReply(false, 0, '', 'host not allowed: ' + host));
         return;
       }
       const ms: number = Math.min(15000, Math.max(2000, Number(timeoutMs) || 6000));
@@ -68,12 +87,16 @@ export class HudBridge {
         } else if (res.result !== undefined && res.result !== null) {
           body = JSON.stringify(res.result);
         }
-        resolve(JSON.stringify(new HttpReply(code >= 200 && code < 300, code, body, '')));
+        const ok: boolean = code >= 200 && code < 300;
+        hilog.info(DOMAIN, TAG, 'http %{public}s -> %{public}d ok=%{public}s len=%{public}d',
+          host, code, String(ok), body.length);
+        resolve(new HttpReply(ok, code, body, ''));
         req.destroy();
       }).catch((err: Object) => {
-        resolve(JSON.stringify(new HttpReply(false, 0, '', 'request failed')));
+        const es: string = JSON.stringify(err);
+        hilog.warn(DOMAIN, TAG, 'http %{public}s failed: %{public}s', host, es);
+        resolve(new HttpReply(false, 0, '', 'request failed: ' + es));
         req.destroy();
-        hilog.warn(DOMAIN, TAG, 'httpGet failed: %{public}s', JSON.stringify(err));
       });
     });
   }

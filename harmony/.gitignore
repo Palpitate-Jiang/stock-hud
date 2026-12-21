@@ -8,3 +8,6 @@ local.properties
 *.app
 *.log
 .DS_Store
+
+.sign/
+.cache/

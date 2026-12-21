@@ -39,9 +39,11 @@ export class HudWindow {
       if (!HudWindow.desktop) return;
 
       // 2in1 / PC：隐藏系统标题栏，做成无边框自由窗口
-      win.setWindowDecorVisible(false).catch((err: Object) => {
+      try {
+        win.setWindowDecorVisible(false);
+      } catch (err) {
         hilog.warn(DOMAIN, TAG, 'setWindowDecorVisible: %{public}s', JSON.stringify(err));
-      });
+      }
 
       // 初始尺寸与位置：靠屏幕右上角（对应桌面版默认吸附右侧）
       try {
@@ -134,6 +136,19 @@ export class HudWindow {
       win.destroyWindow().catch((err: Object) => {
         hilog.warn(DOMAIN, TAG, 'destroyWindow: %{public}s', JSON.stringify(err));
       });
+    }
+  }
+
+  /** 原生 -> 页面脚本（无返回值场景：http 回调、返回键模拟 Esc） */
+  static runJs(script: string): void {
+    const c: webview.WebviewController | null = HudWindow.webCtl;
+    if (c === null) return;
+    try {
+      c.runJavaScript(script).catch((err: Object) => {
+        hilog.warn(DOMAIN, TAG, 'runJs: %{public}s', JSON.stringify(err));
+      });
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'runJs sync: %{public}s', JSON.stringify(err));
     }
   }
 
