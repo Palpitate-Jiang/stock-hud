@@ -698,6 +698,7 @@
 
   /* 拖拽手柄：默认隐身，悬停行才露出来 */
   .dh {
+    touch-action: none; -webkit-touch-callout: none;
     flex: none; width: 8px; height: 12px; margin: 0 -1px 0 -3px;
     display: inline-flex; align-items: center; justify-content: center;
     color: var(--dim); opacity: .55; cursor: grab;
@@ -1210,6 +1211,19 @@
     }
     return JSON.stringify(v === undefined ? null : v);
   }
+  // 同一 code 只保留第一条（历史 bug 可能在拖拽排序时把同一条持仓写进两次）
+  function dedupeByCode(arr) {
+    if (!Array.isArray(arr)) return arr;
+    var seen = {}, out = [];
+    arr.forEach(function (x) {
+      if (!x || !x.code) return;
+      var k = String(x.code);
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push(x);
+    });
+    return out;
+  }
   // 鸿蒙端数据种子（window.__hudSeed = { v, data }，由鸿蒙工程在 document-start 注入）。
   // 仅当种子版本高于本地已导入版本（hud-seed-ver）时覆盖一次持仓数据；重复编译同一版本不会覆盖手机上后来的改动。
   function applySeed() {
@@ -1263,7 +1277,8 @@
           s.watchlist.push({ code: h.code, name: h.name || "", mkt: h.mkt });
         }
       });
-      s.holdings = keep;
+      s.holdings = dedupeByCode(keep);
+      s.watchlist = dedupeByCode(s.watchlist);
       // 去重：持仓里的标的不应该同时挂在自选里
       var held = {};
       s.holdings.forEach(function (h) { held[h.code] = 1; });
@@ -1348,6 +1363,8 @@
   // 并入远端数据：只替换 5 个数据字段，主题/排序/折叠等本地偏好保留
   function applyRemote(data) {
     var incoming = pickSyncData(data);
+    if (incoming.holdings) incoming.holdings = dedupeByCode(incoming.holdings);
+    if (incoming.watchlist) incoming.watchlist = dedupeByCode(incoming.watchlist);
     enrichFromQuotes(incoming);
     if (incoming.holdings === undefined && incoming.cash === undefined) return false;
     var cur = {};
@@ -2051,6 +2068,10 @@
   }
 
   function render() {
+    // 拖拽排序进行中：行情刷新/同步回写触发的重绘会重建列表 DOM，
+    // 把手里的旧行变成孤儿节点，之后 placeDrag 再插回去就出现两条重复记录 → 先挂起，拖完再画
+    if (drag) { pendingRender = true; return; }
+    pendingRender = false;
     var c = compute();
 
     $("totalAsset").textContent = fmtMoney(c.totalAsset, 2);
@@ -3706,6 +3727,7 @@
 
   /* ============ 列表拖拽排序（持仓 / 自选各自独立） ============ */
   var drag = null;          // { el, kind, y0, sibs, moved }
+  var pendingRender = false; // 拖拽期间被挂起的 render
   var suppressClick = false; // 拖完别把详情面板带出来
 
   function groupRows(kind, exclude) {
@@ -3718,14 +3740,27 @@
   function commitOrder(kind, codes) {
     var arr = kind === "h" ? state.holdings : state.watchlist;
     var map = {};
-    arr.forEach(function (x) { map[x.code] = x; });
-    var next = codes.map(function (c) { return map[c]; }).filter(Boolean);
-    arr.forEach(function (x) { if (codes.indexOf(x.code) < 0) next.push(x); });
+    arr.forEach(function (x) { if (x && x.code) map[x.code] = x; });
+    // codes 去重 + 去空，防止任何重复 DOM 行把同一条持仓写进去两次
+    var seen = {}, uniq = [];
+    (codes || []).forEach(function (c) {
+      if (!c || seen[c] || !map[c]) return;
+      seen[c] = 1; uniq.push(c);
+    });
+    var next = uniq.map(function (c) { return map[c]; });
+    var used = {};
+    uniq.forEach(function (c) { used[c] = 1; });
+    arr.forEach(function (x) { if (x && x.code && !used[x.code]) next.push(x); });
+    next = dedupeByCode(next);
     if (kind === "h") { state.holdings = next; state.sortHold = "none"; state.sortHoldDir = -1; }
     else { state.watchlist = next; state.sortWatch = "none"; state.sortWatchDir = -1; }
     save();
     render();
   }
+
+  $("list").addEventListener("contextmenu", function (e) {
+    if (drag || (e.target.closest && e.target.closest(".dh"))) e.preventDefault();
+  });
 
   $("list").addEventListener("pointerdown", function (e) {
     var g = e.target.closest(".dh");
@@ -3746,6 +3781,8 @@
   function placeDrag(y) {
     if (!drag) return;
     var list = $("list"), before = null;
+    // 拖拽中的行必须还在当前列表里（列表被重建过就不再往新列表里插旧节点，避免重复行）
+    if (!drag.el || drag.el.parentNode !== list) return;
     for (var i = 0; i < drag.sibs.length; i++) {
       var rc = drag.sibs[i].getBoundingClientRect();
       if (y < rc.top + rc.height / 2) { before = drag.sibs[i]; break; }
@@ -3789,9 +3826,12 @@
     drag = null;
     dragDir = 0;
     if (dragLoop) { window.cancelAnimationFrame(dragLoop); dragLoop = 0; }
-    d.el.classList.remove("dragging");
+    if (d.el && d.el.classList) d.el.classList.remove("dragging");
     document.body.classList.remove("row-dragging");
-    if (!d.moved) return;                 // 只是按了一下手柄
+    if (!d.moved) {                       // 只是按了一下手柄
+      if (pendingRender) render();
+      return;
+    }
     suppressClick = true;
     setTimeout(function () { suppressClick = false; }, 220);
     commitOrder(d.kind, groupRows(d.kind, null).map(function (r) { return r.dataset.code; }));
