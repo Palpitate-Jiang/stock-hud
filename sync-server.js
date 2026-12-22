@@ -11,6 +11,7 @@
  *   GET  /state → { v, data: { holdings, watchlist, cash, realized, trades } }
  *   POST /state body { base, data } → 三方合并（base=手机上次同步的快照，cur=Mac 当前，data=手机当前），
  *        回写 Mac 并返回 { v, data: merged, conflicts, applied }
+ *        合并含列表顺序：识别哪一端拖拽重排过（相对 base 顺序变化），手机重排保留手机顺序并回写 Mac
  *   GET  /ping  → "stock-hud-sync"
  *   GET  /status → { ok, v, lastGet, lastPost, lastSignal, addrs }：手机最近一次拉取/回写时间与 Mac 局域网地址
  *   POST /sync-now → 记录 Mac 端「立即同步」触发时间，供页面轮询 /status 确认手机已来拉取
@@ -80,15 +81,50 @@ function mergeKeyed(baseList, curList, phoneList) {
       else { conflicts++; out.set(k, pv); }                              // Mac 删 + 手机改 → 保留手机的改动
     }
   }
-  // 顺序：先按 Mac 当前顺序，再补手机新增的
-  const result = [], seen = new Set();
-  for (const x of curList || []) {
-    const k = x && x.code ? String(x.code) : "";
-    if (k && out.has(k) && !seen.has(k)) { seen.add(k); result.push(out.get(k)); }
+  // 顺序：手机拖拽排序只改数组顺序、条目内容不变，不能只看条目改动。
+  // 对比 base 相对顺序判断哪一端改了顺序：手机改了且 Mac 没改 → 用手机顺序（否则手机刚排完就被
+  // 返回的 Mac 顺序覆盖，表现为「排完立刻恢复」）；Mac 改了 → 用 Mac 顺序；两边都改且不同 → 以手机为准。
+  const codesOf = (list) => {
+    const seq = [], seen = new Set();
+    for (const x of list || []) {
+      const k = x && x.code ? String(x.code) : "";
+      if (k && !seen.has(k)) { seen.add(k); seq.push(k); }
+    }
+    return seq;
+  };
+  const baseCodes = codesOf(baseList), curCodes = codesOf(curList), phoneCodes = codesOf(phoneList);
+  const baseSet = new Set(baseCodes);
+  // 只在「base 里也有、且合并后仍保留」的 key 上比相对顺序：新增/删除不算乱序
+  const rel = (seq) => {
+    const seen = new Set(), r = [];
+    for (const k of seq) {
+      if (baseSet.has(k) && out.has(k) && !seen.has(k)) { seen.add(k); r.push(k); }
+    }
+    return r;
+  };
+  const baseRel = (() => {
+    const seen = new Set(), r = [];
+    for (const k of baseCodes) {
+      if (out.has(k) && !seen.has(k)) { seen.add(k); r.push(k); }
+    }
+    return r;
+  })();
+  const curRel = rel(curCodes), phoneRel = rel(phoneCodes);
+  const curReordered = stableStr(curRel) !== stableStr(baseRel);
+  const phoneReordered = stableStr(phoneRel) !== stableStr(baseRel);
+  let primary = curCodes, secondary = phoneCodes;
+  if (phoneReordered && !curReordered) {
+    primary = phoneCodes; secondary = curCodes;
+  } else if (phoneReordered && curReordered && stableStr(phoneCodes) !== stableStr(curCodes)) {
+    primary = phoneCodes; secondary = curCodes;
+    conflicts++;
   }
-  for (const x of phoneList || []) {
-    const k = x && x.code ? String(x.code) : "";
-    if (k && out.has(k) && !seen.has(k)) { seen.add(k); result.push(out.get(k)); }
+  // 按主顺序输出保留条目，主顺序里没有的（另一端新增）再按副顺序补到末尾
+  const result = [], seen = new Set();
+  for (const seq of [primary, secondary]) {
+    for (const k of seq) {
+      if (out.has(k) && !seen.has(k)) { seen.add(k); result.push(out.get(k)); }
+    }
   }
   return { list: result, conflicts };
 }
