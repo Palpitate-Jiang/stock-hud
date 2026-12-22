@@ -555,6 +555,16 @@
   .r2 .acts button.buy:hover { background: rgba(255, 77, 94, .22); color: var(--up); border-color: var(--up); }
   .r2 .acts button.sell:hover { background: rgba(33, 193, 122, .22); color: var(--down); border-color: var(--down); }
   .row:hover .r2 .acts { display: flex; }
+  .row.acts-on { background: var(--bg-soft2); }
+  /* 手机触屏没有真正的悬停：点击后的 :hover 会粘住，导致 ＋/－/✎ 常驻、下一次点击直接误触按钮。
+     手机端操作按钮只由长按（.acts-on）展开，悬停不再显示。 */
+  body.in-phone .row:not(.acts-on):hover .r2 .acts { display: none; }
+  body.in-phone .row.acts-on .r2 .acts { display: flex; }
+  @media (hover: none) {
+    .row:not(.acts-on):hover .r2 .acts { display: none; }
+    .row.acts-on .r2 .acts { display: flex; }
+  }
+  body.in-phone .row { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
   .trade {
     position: absolute; inset: 0; background: var(--solid);
@@ -2657,6 +2667,7 @@
 
   function openDetail(code) {
     if (!findItem(code) && !indexByKey(code)) return;
+    clearActs();
     detailCode = code;
     pushView("detail");
     renderDetail();
@@ -3287,6 +3298,7 @@
   }
 
   function openTrade(code, side) {
+    clearActs();
     var h = findHolding(code);
     trade.isNew = false;
     trade.tmp = null;
@@ -3738,9 +3750,47 @@
     setChartMode(b.dataset.gmode);
   });
 
-  // 列表行：点分组头折叠；拖手柄排序；点行看详情；点 ＋/－ 直接改仓
+  // 手机触屏：点行 = 进详情；长按行才展开 ＋/－/✎，再点按钮进对应面板（两步分开）
+  var lpTimer = null, lpSuppress = false, lpSX = 0, lpSY = 0;
+  function clearActs() {
+    Array.prototype.forEach.call(document.querySelectorAll(".row.acts-on"), function (r) {
+      r.classList.remove("acts-on");
+    });
+  }
+  function cancelLongPress() {
+    if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; }
+    window.removeEventListener("pointermove", lpMove, true);
+    window.removeEventListener("pointerup", lpUp, true);
+    window.removeEventListener("pointercancel", lpUp, true);
+  }
+  function lpMove(e) {
+    if (!lpTimer) return;
+    if (Math.abs(e.clientX - lpSX) > 8 || Math.abs(e.clientY - lpSY) > 8) cancelLongPress();
+  }
+  function lpUp() { cancelLongPress(); }
+  $("list").addEventListener("pointerdown", function (e) {
+    lpSuppress = false;
+    cancelLongPress();
+    if (e.pointerType === "mouse" && !isPhoneApp) return;
+    if (e.target.closest(".dh") || e.target.closest(".acts")) return;
+    var row = e.target.closest('.row[data-code][data-kind="h"]');
+    if (!row) return;
+    lpSX = e.clientX; lpSY = e.clientY;
+    window.addEventListener("pointermove", lpMove, true);
+    window.addEventListener("pointerup", lpUp, true);
+    window.addEventListener("pointercancel", lpUp, true);
+    lpTimer = setTimeout(function () {
+      cancelLongPress();
+      clearActs();
+      row.classList.add("acts-on");
+      lpSuppress = true;      // 松手后那一次 click 不再触发详情
+    }, 450);
+  });
+
+  // 列表行：点分组头折叠；拖手柄排序；点行看详情；点 ＋/－/✎ 直接改仓
   $("list").addEventListener("click", function (e) {
     if (e.target.closest(".dh")) return;          // 手柄只负责拖，不触发详情
+    if (lpSuppress) { lpSuppress = false; return; }
     if (suppressClick) { suppressClick = false; return; }
     var chip = e.target.closest("[data-sort]");
     if (chip) {
@@ -3754,6 +3804,7 @@
     if (!row) return;
     var btn = e.target.closest("[data-act]");
     if (btn) { openTrade(row.dataset.code, btn.dataset.act); return; }
+    clearActs();
     openDetail(row.dataset.code);
   });
 
@@ -3791,7 +3842,7 @@
   }
 
   $("list").addEventListener("contextmenu", function (e) {
-    if (drag || (e.target.closest && e.target.closest(".dh"))) e.preventDefault();
+    if (drag || isPhoneApp || (e.target.closest && e.target.closest(".dh"))) e.preventDefault();
   });
 
   $("list").addEventListener("pointerdown", function (e) {
