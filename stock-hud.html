@@ -902,6 +902,18 @@
   body.in-ohos .r1 .px { width: 58px; font-size: 14px; }
   body.in-ohos .r1 .pc { width: 46px; font-size: 11px; }
   body.in-ohos .r2.hold .v1, body.in-ohos .r2.hold .v2 { margin-left: 8px; }
+  /* 手机：整屏铺满，主列表与各弹层各自内部滚动，底部按钮始终留在屏内（不再被内容高度顶出屏幕） */
+  body.in-phone .hud { top: 0; left: 0; width: 100%; height: 100%; min-width: 0; max-width: none; border-radius: 0; border: 0; display: flex; flex-direction: column; }
+  body.in-phone #alphaLayer { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  body.in-phone #alphaLayer > .bar, body.in-phone #alphaLayer > .summary, body.in-phone #alphaLayer > .idx, body.in-phone #alphaLayer > .foot { flex: none; }
+  body.in-phone #alphaLayer > .list { flex: 1 1 auto; min-height: 0; max-height: none; }
+  body.in-phone .hud.st-open { min-height: 0; }
+  body.in-phone .st-body, body.in-phone .tr-body, body.in-phone .dt-body, body.in-phone .lg-body { min-height: 0; -webkit-overflow-scrolling: touch; }
+  /* 手机设置页：左上角返回箭头替代右上角 × */
+  .st-head .st-back { display: none; }
+  body.in-phone .st-head { gap: 4px; padding: 8px 12px; }
+  body.in-phone .st-head .st-back { display: inline-flex; align-items: center; justify-content: center; font-size: 18px; }
+  body.in-phone .st-head #stClose { display: none; }
 </style>
 </head>
 <body>
@@ -961,6 +973,7 @@
 
   <div class="settings" id="settings" hidden>
       <div class="st-head">
+        <button id="stBack" class="st-back" title="返回" aria-label="返回">←</button>
         <span>设置</span>
         <span class="grow"></span>
         <button id="stClose">×</button>
@@ -1146,6 +1159,26 @@
   }
 
   var $ = function (id) { return document.getElementById(id); };
+
+  /* ArkWeb 触摸下一拍会派发两次 click（同一坐标、无新的 pointerdown）：
+     导致「+ 添加」加两行、删行连删两行、设置 × 关掉后又点到下面按钮重新打开。
+     只放行跟随真实 pointerdown 的 click；键盘 click（坐标为 0）照常放行。 */
+  (function () {
+    var lastDown = 0, lastClick = 0, lastX = -999, lastY = -999;
+    document.addEventListener("pointerdown", function () { lastDown = Date.now(); }, true);
+    document.addEventListener("click", function (e) {
+      var now = Date.now();
+      var x = Number(e.clientX) || 0, y = Number(e.clientY) || 0;
+      var kbd = (x === 0 && y === 0);
+      var near = Math.abs(x - lastX) <= 8 && Math.abs(y - lastY) <= 8;
+      if (!kbd && !(lastDown > lastClick) && near && now - lastClick < 400) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
+      lastClick = now; lastX = x; lastY = y;
+    }, true);
+  })();
 
   /* ============ 持久化 ============ */
   var SYNC_URL_KEY = "hud-sync-url";
@@ -2572,6 +2605,7 @@
   }
 
   function fitPanel(el, cap) {
+    if (isPhoneApp) return;   // 手机整屏铺满，高度由 100% 视口决定
     if (!el || el.hidden) return;
     el.style.position = "static";
     var h = Math.ceil(el.offsetHeight);
@@ -3241,6 +3275,7 @@
 
   // .trade 是 inset:0 的绝对定位层，测不出内容高度 —— 临时切成 static 量一次
   function fitTradeHeight() {
+    if (isPhoneApp) return;   // 手机整屏铺满，交易面板内部滚动
     if ($("trade").hidden) return;
     var t = $("trade");
     t.style.position = "static";
@@ -3483,6 +3518,7 @@
   $("btnFootSet").addEventListener("click", openSettings);
   $("btnLedger").addEventListener("click", function () { openLedger(null); });
   $("stClose").addEventListener("click", closeSettings);
+  $("stBack").addEventListener("click", closeSettings);
   $("stCancel").addEventListener("click", closeSettings);
 
   $("stSave").addEventListener("click", function () {
@@ -3888,13 +3924,9 @@
     return false;
   }
 
-  // 鸿蒙返回键：优先返回上一层，已在主界面才退出应用（由原生 onBackPress 调用）
+  // 鸿蒙返回键：关掉最上层弹层返回 true；已在主界面返回 false，由原生退回桌面（onBackPress 调用）
   window.__hudBack = function () {
-    if (closeTopOverlay()) return true;
-    try {
-      if (window.hudBridge && window.hudBridge.exitApp) window.hudBridge.exitApp();
-    } catch (e) {}
-    return false;
+    return closeTopOverlay();
   };
 
   window.addEventListener("keydown", function (e) {

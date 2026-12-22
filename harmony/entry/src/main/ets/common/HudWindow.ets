@@ -28,6 +28,7 @@ export class HudWindow {
   private static pinned: boolean = false;
   private static lastW: number = 0;
   private static lastH: number = 0;
+  private static backAt: number = 0;
 
   static attach(stage: window.WindowStage, ctx: common.UIAbilityContext): void {
     HudWindow.abilityCtx = ctx;
@@ -146,13 +147,19 @@ export class HudWindow {
   static requestBack(): boolean {
     const c: webview.WebviewController | null = HudWindow.webCtl;
     if (c === null) return false;
+    // 页面级 onBackPress 与 UIAbility.onBackPress 可能同时触发，250ms 内只处理一次，避免一下关两层
+    const now: number = Date.now();
+    if (now - HudWindow.backAt < 250) return true;
+    HudWindow.backAt = now;
     try {
-      c.runJavaScript('(function(){if(typeof window.__hudBack==="function"){window.__hudBack();return "1";}return "0";})()')
+      c.runJavaScript('(function(){try{return (typeof window.__hudBack==="function" && window.__hudBack()) ? "1" : "0";}catch(e){return "0";}})()')
         .then((r: string) => {
-          // 页面还没加载完（__hudBack 不存在）：直接退出，避免返回键被吞
-          if (String(r) === '0') HudWindow.closeApp();
+          const s: string = String(r === null || r === undefined ? '' : r).replace(/"/g, '').trim();
+          // 页面说没关掉弹层（已在主界面）或页面还没加载完：退回桌面
+          if (s !== '1') HudWindow.closeApp();
         }).catch((err: Object) => {
           hilog.warn(DOMAIN, TAG, 'requestBack: %{public}s', JSON.stringify(err));
+          HudWindow.closeApp();
         });
       return true;
     } catch (err) {

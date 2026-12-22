@@ -36,6 +36,14 @@ struct Index {
     HudWindow.bindController(this.controller);
   }
 
+  /**
+   * 系统返回键：先交给页面关最上层弹层（交易 / 成交记录 / 详情 / 设置）；
+   * 页面已在主界面时由 HudWindow 退回桌面。返回 true 阻止系统直接退出应用。
+   */
+  onBackPress(): boolean {
+    return HudWindow.requestBack();
+  }
+
   build() {
     Column() {
       Web({ src: $rawfile('stock-hud.html'), controller: this.controller })
