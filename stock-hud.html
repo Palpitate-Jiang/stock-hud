@@ -901,8 +901,11 @@
   body.in-ohos .bar-menu { flex: none; }
   /* 手机：无窗口可最小化/关闭，去掉两个按钮；透明度在 ArkWeb 全屏壳里无效果，隐藏两档设置 */
   body.in-phone #btnMin, body.in-phone #btnHide, body.in-phone #fieldOpacity { display: none; }
-  /* Mac 局域网同步设置只对鸿蒙端显示（桌面端自己是权威源，无需同步入口） */
-  body:not(.in-ohos) #fieldSync { display: none; }
+  /* 局域网同步：手机端显示 Mac 地址输入框与提示；Mac 端显示本机地址 + 立即同步 */
+  #syncMacHint { display: none; }
+  body:not(.in-ohos) #fieldSync #inpSyncUrl,
+  body:not(.in-ohos) #fieldSync #syncHint { display: none; }
+  body:not(.in-ohos) #fieldSync #syncMacHint { display: block; }
   /* 列表行：手机屏宽（360vp 起）收窄固定列，把横向空间让给股票名称 */
   body.in-ohos .row { padding: 8px 10px; }
   body.in-ohos .r1 { gap: 5px; }
@@ -996,12 +999,13 @@
       </div>
       <div class="st-body">
         <div class="field" id="fieldSync">
-          <label>Mac 同步（局域网）<b id="syncInfo"></b></label>
+          <label><span id="syncLabel">Mac 同步（局域网）</span><b id="syncInfo"></b></label>
           <input type="text" id="inpSyncUrl" placeholder="192.168.1.5 或 192.168.1.5:18765" autocomplete="off" spellcheck="false">
           <div class="sync-row">
             <button class="mini" id="btnSyncNow" type="button">立即同步</button>
-            <span class="hint">同一 Wi-Fi，Mac 看板开着即可自动双向同步；两处改了不同标的会自动合并，改了同一只以手机这次改动为准。</span>
+            <span class="hint" id="syncHint">同一 Wi-Fi，Mac 看板开着即可自动双向同步；两处改了不同标的会自动合并，改了同一只以手机这次改动为准。</span>
           </div>
+          <div class="hint" id="syncMacHint"></div>
         </div>
         <div class="field" id="fieldOpacity">
           <label>平时透明度 <b id="opVal">4%</b></label>
@@ -1497,6 +1501,72 @@
       else localStorage.removeItem(SYNC_URL_KEY);
       $("inpSyncUrl").value = v.replace(/^http:\/\//, "").replace(/\/state$/, "");
     } catch (e) {}
+  }
+
+  /* ---- Mac 端（Electron）：本机就是同步服务，设置页提供状态与「立即同步」 ---- */
+  var SYNC_API = "http://127.0.0.1:18765";
+  var macSyncBusy = false;
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function fmtHMS(ts) {
+    var d = new Date(Number(ts));
+    if (!ts || isNaN(d.getTime())) return "--";
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+  }
+  function macLastAt(st) {
+    if (!st) return 0;
+    var a = st.lastGet && Number(st.lastGet.at) || 0;
+    var b = st.lastPost && Number(st.lastPost.at) || 0;
+    return Math.max(a, b);
+  }
+  function macStatusText(st) {
+    if (!st || !st.ok) return "同步服务未启动";
+    var at = macLastAt(st);
+    return at ? "已启动 · 手机上次同步 " + fmtHMS(at) : "已启动 · 等待手机连接";
+  }
+  function macRefreshStatus() {
+    return fetch(SYNC_API + "/status", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (st) {
+        setSyncInfo(macStatusText(st));
+        var ip = st && st.addrs && st.addrs[0] ? st.addrs[0] : "Mac 局域网 IP";
+        var hint = $("syncMacHint");
+        if (hint) hint.textContent = "手机设置里的同步地址填 " + ip +
+          ":18765；同一 Wi-Fi 自动双向同步；点「立即同步」可让手机马上拉取 Mac 最新数据。";
+        return st;
+      })
+      .catch(function () { setSyncInfo("同步服务未启动"); return null; });
+  }
+  function macSyncNow() {
+    if (macSyncBusy) return;
+    macSyncBusy = true;
+    setSyncInfo("同步中…");
+    var t0 = Date.now();
+    fetch(SYNC_API + "/sync-now", { method: "POST", cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        var deadline = Date.now() + 8000;
+        var poll = function () {
+          fetch(SYNC_API + "/status", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (st) {
+            var at = macLastAt(st);
+            if (at > t0) {
+              macSyncBusy = false;
+              setSyncInfo("手机已同步 " + fmtHMS(at));
+              return;
+            }
+            if (Date.now() >= deadline) {
+              macSyncBusy = false;
+              setSyncInfo("已通知 · 手机未响应（打开手机看板后自动拉取）");
+              return;
+            }
+            setTimeout(poll, 400);
+          }).catch(function () { setTimeout(poll, 400); });
+        };
+        setTimeout(poll, 400);
+      })
+      .catch(function () {
+        macSyncBusy = false;
+        setSyncInfo("同步服务未启动（请重新打开 Mac 看板）");
+      });
   }
 
   /* ============ 工具函数 ============ */
@@ -3267,8 +3337,14 @@
     renderChips();
     $("qInput").value = "";
     $("qRes").hidden = true;
-    $("inpSyncUrl").value = currentSyncUrl().replace(/^http:\/\//, "").replace(/\/state$/, "");
-    setSyncInfo(syncInfo);
+    if (isOhos) {
+      $("syncLabel").textContent = "Mac 同步（局域网）";
+      $("inpSyncUrl").value = currentSyncUrl().replace(/^http:\/\//, "").replace(/\/state$/, "");
+      setSyncInfo(syncInfo);
+    } else {
+      $("syncLabel").textContent = "手机同步（局域网）";
+      macRefreshStatus();
+    }
     $("settings").hidden = false;
     $("hud").classList.add("st-open");
     if (isElectron && window.hudBridge.resize) window.hudBridge.resize(0, 680);
@@ -3577,6 +3653,7 @@
 
   $("btnGear").addEventListener("click", openSettings);
   $("btnSyncNow").addEventListener("click", function () {
+    if (!isOhos) { macSyncNow(); return; }
     saveSyncUrlFromInput();
     syncNow(true);
   });
@@ -4084,11 +4161,11 @@
   renderIdx();
   render();
   refresh().then(schedule);
-  // 局域网同步：启动同步一次，之后每分钟静默一次；回到前台立即补一次（仅手机端配置了地址时）
+  // 局域网同步：启动同步一次，之后每 5 秒静默一次（Mac 端点「立即同步」后手机几秒内即拉取）；回到前台立即补一次
   syncNow(false);
   setInterval(function () {
     if (!document.hidden && !syncBusy) syncNow(false);
-  }, 60000);
+  }, 5000);
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden && !syncBusy) syncNow(false);
   });

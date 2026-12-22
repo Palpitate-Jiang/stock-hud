@@ -12,6 +12,8 @@
  *   POST /state body { base, data } → 三方合并（base=手机上次同步的快照，cur=Mac 当前，data=手机当前），
  *        回写 Mac 并返回 { v, data: merged, conflicts, applied }
  *   GET  /ping  → "stock-hud-sync"
+ *   GET  /status → { ok, v, lastGet, lastPost, lastSignal, addrs }：手机最近一次拉取/回写时间与 Mac 局域网地址
+ *   POST /sync-now → 记录 Mac 端「立即同步」触发时间，供页面轮询 /status 确认手机已来拉取
  * 端口默认 18765（HUD_SYNC_PORT 可改；手机端 HudBridge.ets 的局域网白名单只放行 18765）。
  */
 const http = require("http");
@@ -206,6 +208,15 @@ function createSyncServer(getState, opts) {
   const port = Number(opts.port) || Number(process.env.HUD_SYNC_PORT) || DEFAULT_PORT;
   let lastBody = "";
   let lastV = 0;
+  let lastGet = null, lastPost = null, lastSignal = 0;
+  function peerOf(req) {
+    return String((req.socket && req.socket.remoteAddress) || "").replace(/^::ffff:/, "");
+  }
+  function markClient(kind, req) {
+    const rec = { at: Date.now(), ip: peerOf(req), method: kind };
+    if (kind === "POST") lastPost = rec; else lastGet = rec;
+    return rec;
+  }
   // 数据变化才更新版本号
   function touchV(data) {
     const body = JSON.stringify(pickData(data));
@@ -224,6 +235,20 @@ function createSyncServer(getState, opts) {
     if (route === "/ping") {
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("stock-hud-sync");
+      return;
+    }
+
+    // Mac 端设置页「手机同步」用：查看服务状态 / 记录一次主动同步
+    if (route === "/status") {
+      sendJson(res, 200, {
+        ok: true, v: lastV, lastGet: lastGet, lastPost: lastPost, lastSignal: lastSignal,
+        addrs: lanAddresses()
+      });
+      return;
+    }
+    if (route === "/sync-now" && req.method === "POST") {
+      lastSignal = Date.now();
+      sendJson(res, 200, { ok: true, ts: lastSignal, lastGet: lastGet, lastPost: lastPost });
       return;
     }
 
@@ -247,6 +272,7 @@ function createSyncServer(getState, opts) {
             const merged = pickData(r.merged);
             const applied = !deepEq(cur, merged);
             if (applied) await opts.applyState(merged);
+            markClient("POST", req);
             const v = touchV(merged);
             sendJson(res, 200, { ok: true, v: v, data: merged, conflicts: r.conflicts, applied: applied });
           }).catch((err) => {
@@ -265,6 +291,7 @@ function createSyncServer(getState, opts) {
       Promise.resolve().then(() => getState()).then((st) => {
         const data = pickData(st);
         const v = touchV(data);
+        markClient("GET", req);
         sendJson(res, 200, { v: v, data: data });
       }).catch((err) => {
         sendJson(res, 500, { error: String((err && err.message) || err) });
