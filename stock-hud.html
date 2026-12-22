@@ -558,7 +558,7 @@
 
   .trade {
     position: absolute; inset: 0; background: var(--solid);
-    display: flex; flex-direction: column; z-index: 11;
+    display: flex; flex-direction: column; z-index: 14;
   }
   .trade[hidden] { display: none; }
   /* 打开交易面板时收掉主界面，窗口高度贴到面板实际高度 */
@@ -915,6 +915,11 @@
   body.in-phone .st-head { gap: 4px; padding: 8px 12px; }
   body.in-phone .st-head .st-back { display: inline-flex; align-items: center; justify-content: center; font-size: 18px; }
   body.in-phone .st-head #stClose { display: none; }
+  /* 手机交易/持仓配置页：同样左上角返回 ←，右上角 × 隐藏 */
+  .tr-head .tr-back { display: none; }
+  body.in-phone .tr-head { gap: 4px; padding: 8px 12px; }
+  body.in-phone .tr-head .tr-back { display: inline-flex; align-items: center; justify-content: center; font-size: 18px; }
+  body.in-phone .tr-head #trClose { display: none; }
 </style>
 </head>
 <body>
@@ -1039,6 +1044,7 @@
 
   <div class="trade" id="trade" hidden>
     <div class="tr-head">
+      <button id="trBack" class="tr-back" title="返回" aria-label="返回">←</button>
       <span id="trTitle">交易</span>
       <span class="grow"></span>
       <span class="tr-live" id="trLive">--</span>
@@ -2599,6 +2605,18 @@
     }, delay || 120);
   }
 
+  /* ============ 导航栈：按打开顺序记录弹层，返回键逐层回退 ============ */
+  var navStack = [];   // "settings" | "detail" | "ledger" | "trade"
+  function pushView(v) {
+    popView(v);
+    navStack.push(v);
+  }
+  function popView(v) {
+    for (var i = navStack.length - 1; i >= 0; i--) {
+      if (navStack[i] === v) { navStack.splice(i, 1); break; }
+    }
+  }
+
   /* ============ 个股详情 ============ */
   var detailCode = null;
 
@@ -2640,6 +2658,7 @@
   function openDetail(code) {
     if (!findItem(code) && !indexByKey(code)) return;
     detailCode = code;
+    pushView("detail");
     renderDetail();
     $("detail").hidden = false;
     $("hud").classList.add("dt-open");
@@ -2657,6 +2676,7 @@
   });
 
   function closeDetail() {
+    popView("detail");
     detailCode = null;
     $("detail").hidden = true;
     $("hud").classList.remove("dt-open");
@@ -2694,7 +2714,7 @@
     ledgerCode = code || null;
     lgArm = false;
     if (settingsOpen) closeSettings();
-    if (!$("detail").hidden) closeDetail();
+    pushView("ledger");
     $("ledger").hidden = false;
     $("hud").classList.add("lg-open");
     $("hud").style.height = "";
@@ -2703,13 +2723,16 @@
   }
 
   function closeLedger() {
+    popView("ledger");
     ledgerCode = null;
     lgArm = false;
     if (lgArmTimer) { clearTimeout(lgArmTimer); lgArmTimer = null; }
     $("ledger").hidden = true;
     $("hud").classList.remove("lg-open");
     $("hud").style.height = "";
-    syncWindowSize();
+    // 详情 → 成交记录：返回时恢复到详情页（桌面端重新贴合详情高度）
+    if (!$("detail").hidden) { $("hud").classList.add("dt-open"); fitPanel($("detail")); }
+    else syncWindowSize();
   }
 
   function renderLedger() {
@@ -3218,6 +3241,7 @@
   function openSettings() {
     if (!$("ledger").hidden) closeLedger();
     if (!$("detail").hidden) closeDetail();
+    pushView("settings");
     settingsOpen = true;
     $("inpCash").value = state.cash || 0;
     Array.prototype.forEach.call($("segInt").children, function (b) {
@@ -3239,6 +3263,7 @@
     if (isElectron && window.hudBridge.resize) window.hudBridge.resize(0, 680);
   }
   function closeSettings() {
+    popView("settings");
     settingsOpen = false;
     $("settings").hidden = true;
     $("hud").classList.remove("st-open");
@@ -3288,6 +3313,7 @@
     }
     setTradeSide(side === "set" ? "set"
       : (side === "sell" && (Number(h.qty) || 0) > 0 ? "sell" : "buy"));
+    pushView("trade");
     $("trade").hidden = false;
     $("hud").classList.add("tr-open");
     updateTradePreview();
@@ -3311,6 +3337,7 @@
   var lastTradeH = 0;
 
   function closeTrade() {
+    popView("trade");
     $("trade").hidden = true;
     $("hud").classList.remove("tr-open");
     $("hud").style.height = "";
@@ -3318,7 +3345,10 @@
     trade.code = null;
     trade.tmp = null;
     trade.isNew = false;
-    syncWindowSize();
+    // 从详情进来（加仓/减仓/设置持仓）：返回详情；从主列表进来：回主列表
+    if (!$("detail").hidden) { $("hud").classList.add("dt-open"); fitPanel($("detail")); }
+    else if (!$("ledger").hidden) { $("hud").classList.add("lg-open"); fitPanel($("ledger"), 640); }
+    else syncWindowSize();
   }
 
   function setTradeSide(side) {
@@ -3476,7 +3506,9 @@
     if (r.side !== "set") pushTrade(r, h);
     save();
     closeTrade();
+    if (settingsOpen) closeSettings();   // 设置页搜索录入的持仓：确认后回主列表看结果
     render();
+    if (!$("detail").hidden) fitPanel($("detail"));
     flashTrade((r.side === "set" ? "已保存 " : (r.side === "buy" ? "加仓 " : "减仓 ")) +
       (r.qty1 > 0
         ? r.qty1 + " 股 · 均价 " + fmtCost(r.cost1)
@@ -3844,20 +3876,17 @@
   $("dtBuy").addEventListener("click", function () {
     var c = detailCode;
     if (!c) return;
-    closeDetail();
-    openTrade(c, "buy");
+    openTrade(c, "buy");            // 详情保留在下面，交易面板返回时回到详情
   });
   $("dtSell").addEventListener("click", function () {
     var c = detailCode;
     if (!c || !findHoldingIn(c)) return;
-    closeDetail();
     openTrade(c, "sell");
   });
   $("dtSet").addEventListener("click", function () {
     var c = detailCode;
     if (!c) return;
     if (!findHoldingIn(c)) { return; }
-    closeDetail();
     openTrade(c, "set");
   });
   $("dtStar").addEventListener("click", function () {
@@ -3907,7 +3936,7 @@
         state.watchlist.push({ code: code, name: name, mkt: mkt });
         save(); renderChips();
       }
-      var go = function () { closeSettings(); openTrade(code, "buy"); };
+      var go = function () { openTrade(code, "buy"); };
       if (quotes[code]) go();
       else fetchAll([code]).then(function (res) {
         Object.keys(res).forEach(function (k) { quotes[k] = res[k]; });
@@ -3948,6 +3977,7 @@
   $("trOk").addEventListener("click", confirmTrade);
   $("trCancel").addEventListener("click", closeTrade);
   $("trClose").addEventListener("click", closeTrade);
+  $("trBack").addEventListener("click", closeTrade);
 
   // 全局快捷键
   window.addEventListener("resize", function () {
@@ -3955,13 +3985,16 @@
     syncWindowSize();
   });
 
-  // 返回上一层：按弹层叠放顺序（交易面板 → 成交记录 → 个股详情 → 设置）从上往下关
+  // 返回上一层：按实际打开顺序（导航栈栈顶）逐层关闭，而不是固定优先级
   function closeTopOverlay() {
-    if (!$("trade").hidden) { closeTrade(); return true; }
-    if (!$("ledger").hidden) { closeLedger(); return true; }
-    if (!$("detail").hidden) { closeDetail(); return true; }
-    if (settingsOpen) { closeSettings(); return true; }
-    return false;
+    var top = navStack[navStack.length - 1];
+    if (!top) return false;
+    if (top === "trade") closeTrade();
+    else if (top === "ledger") closeLedger();
+    else if (top === "detail") closeDetail();
+    else if (top === "settings") closeSettings();
+    else popView(top);
+    return true;
   }
 
   // 鸿蒙返回键：关掉最上层弹层返回 true；已在主界面返回 false，由原生退回桌面（onBackPress 调用）
