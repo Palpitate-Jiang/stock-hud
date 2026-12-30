@@ -665,8 +665,8 @@
 
   /* ============ 分组标题（持仓 / 自选） ============ */
   .sec {
-    display: flex; align-items: center; gap: 6px;
-    padding: 6px 14px 5px; font-size: 9.5px; letter-spacing: .6px;
+    display: flex; align-items: center; gap: 4px;
+    padding: 6px 12px 5px; font-size: 9.5px; letter-spacing: .6px;
     color: var(--dimmer); font-weight: 600;
     background: var(--bg-soft); border-bottom: 1px solid var(--line);
     position: sticky; top: 0; z-index: 2;
@@ -687,13 +687,17 @@
     text-align: center; white-space: nowrap;
   }
   /* 按钮定宽：带不带箭头（↓/↑）都不改变列宽，保证两段同名字段逐列对齐 */
-  .sec .sort[data-sort="value"], .sec .sort[data-sort="mktcap"] { width: 42px; }
-  .sec .sort[data-sort="pct"] { width: 52px; }
-  .sec .sort[data-sort="todayPnl"] { width: 56px; }
+  .sec .sort[data-sort="value"] { width: 52px; }
+  .sec .sort[data-sort="pnl"] { width: 44px; }
+  .sec .sort[data-sort="mktcap"] { width: 44px; }
+  .sec .sort[data-sort="pct"] { width: 42px; }
+  .sec .sort[data-sort="todayPnl"] { width: 52px; }
   .sec .sort:hover { color: var(--txt); border-color: var(--accent); }
   .sec .sort:active { transform: translateY(.5px); }
   .sec .sort.on { color: var(--accent); border-color: var(--accent); background: rgba(79, 140, 255, .16); }
-  .sec .sec-val { font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: 0; }
+  .sec .sec-val { font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: 0; white-space: nowrap; }
+  /* 手机段头四个排序按钮占满一行：今日盈亏顶部汇总已有，段头不再重复显示，避免被挤到换行 */
+  body.in-phone .sec[data-grp="h"] .sec-val { display: none; }
 
   /* 分组头可点折叠 */
   .sec[data-grp] { cursor: pointer; user-select: none; }
@@ -1148,7 +1152,7 @@
     interval: 5,
     compact: false,
     pos: null,
-    sortHold: "none",       // 持仓排序：none | value（持仓市值）| todayPnl（今日盈亏）| pct（当日涨跌幅）
+    sortHold: "none",       // 持仓排序：none | value（持仓金额=股数×现价）| pnl（浮动盈亏）| todayPnl（今日盈亏）| pct（当日涨跌幅）
     sortHoldDir: -1,        // -1 从大到小，1 从小到大
     sortWatch: "none",      // 自选排序：none | pct（当日涨跌幅）| mktcap（总市值）
     sortWatchDir: -1,
@@ -1994,7 +1998,8 @@
     };
   }
 
-  // 排序键：value=持仓市值, todayPnl=当日盈亏, pct=当日涨跌幅, mktcap=总市值。
+  // 排序键：value=持仓金额（股数×现价，仅持仓）, pnl=浮动盈亏（(现价-成本)×股数，仅持仓）,
+  // todayPnl=今日盈亏（仅持仓）, pct=当日涨跌幅, mktcap=总市值（仅自选）。
   // 无数据的行永远垫底（不随 dir 反转），否则「--」会跑到最前面。
   function sortRows(rows, key, dir) {
     if (!key || key === "none") return rows;
@@ -2195,7 +2200,8 @@
       html += '<div class="sec' + (state.foldHold ? " collapsed" : "") + '" data-grp="h" title="点按折叠 / 展开">' +
         '<span class="sec-t"><span class="caret">▸</span>' +
         '<span>持仓</span><span class="n">' + c.holdRows.length + "</span></span>" +
-        sortChip("value", "市值", state.sortHold, state.sortHoldDir) +
+        sortChip("value", "持仓金额", state.sortHold, state.sortHoldDir) +
+        sortChip("pnl", "总盈亏", state.sortHold, state.sortHoldDir) +
         sortChip("pct", "涨跌幅", state.sortHold, state.sortHoldDir) +
         sortChip("todayPnl", "今日盈亏", state.sortHold, state.sortHoldDir) +
         '<span class="grow"></span>' +
@@ -2210,7 +2216,7 @@
       html += '<div class="sec' + (state.foldWatch ? " collapsed" : "") + '" data-grp="w" title="点按折叠 / 展开">' +
         '<span class="sec-t"><span class="caret">▸</span>' +
         '<span>自选</span><span class="n">' + c.watchRows.length + "</span></span>" +
-        sortChip("mktcap", "市值", state.sortWatch, state.sortWatchDir) +
+        sortChip("mktcap", "总市值", state.sortWatch, state.sortWatchDir) +
         sortChip("pct", "涨跌幅", state.sortWatch, state.sortWatchDir) + "</div>";
       if (!state.foldWatch) html += c.watchRows.map(rowHtml).join("");
     } else {
