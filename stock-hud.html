@@ -688,10 +688,10 @@
   }
   /* 按钮定宽：带不带箭头（↓/↑）都不改变列宽，保证两段同名字段逐列对齐 */
   .sec .sort[data-sort="value"] { width: 52px; }
-  .sec .sort[data-sort="pnl"] { width: 44px; }
-  .sec .sort[data-sort="mktcap"] { width: 44px; }
   .sec .sort[data-sort="pct"] { width: 42px; }
+  .sec .sort[data-sort="pnl"] { width: 52px; }
   .sec .sort[data-sort="todayPnl"] { width: 52px; }
+  .sec .sort[data-sort="mktcap"] { width: 44px; }
   .sec .sort:hover { color: var(--txt); border-color: var(--accent); }
   .sec .sort:active { transform: translateY(.5px); }
   .sec .sort.on { color: var(--accent); border-color: var(--accent); background: rgba(79, 140, 255, .16); }
@@ -2201,8 +2201,8 @@
         '<span class="sec-t"><span class="caret">▸</span>' +
         '<span>持仓</span><span class="n">' + c.holdRows.length + "</span></span>" +
         sortChip("value", "持仓金额", state.sortHold, state.sortHoldDir) +
-        sortChip("pnl", "总盈亏", state.sortHold, state.sortHoldDir) +
         sortChip("pct", "涨跌幅", state.sortHold, state.sortHoldDir) +
+        sortChip("pnl", "浮动盈亏", state.sortHold, state.sortHoldDir) +
         sortChip("todayPnl", "今日盈亏", state.sortHold, state.sortHoldDir) +
         '<span class="grow"></span>' +
         '<span class="sec-val ' + cls(c.todayPnl) + '">今日 ' + fmtSigned(c.todayPnl, 2) + "</span></div>";
@@ -2216,7 +2216,7 @@
       html += '<div class="sec' + (state.foldWatch ? " collapsed" : "") + '" data-grp="w" title="点按折叠 / 展开">' +
         '<span class="sec-t"><span class="caret">▸</span>' +
         '<span>自选</span><span class="n">' + c.watchRows.length + "</span></span>" +
-        sortChip("mktcap", "总市值", state.sortWatch, state.sortWatchDir) +
+        sortChip("mktcap", "市值", state.sortWatch, state.sortWatchDir) +
         sortChip("pct", "涨跌幅", state.sortWatch, state.sortWatchDir) + "</div>";
       if (!state.foldWatch) html += c.watchRows.map(rowHtml).join("");
     } else {
